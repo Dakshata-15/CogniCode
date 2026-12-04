@@ -4,11 +4,10 @@
 
 CogniCode is an AI-powered repository intelligence and developer onboarding platform. It analyzes GitHub repositories via AST parsing, retrieves relevant code with hybrid BM25 + pgvector RAG, verifies every citation independently, visualizes system architecture and change impact, tracks repository updates incrementally, and performs human-approved GitHub operations through MCP.
 
-## Current Milestone: Phase 1 – Foundation
+## Current Milestone: Phase 2 – Smart Repository Ingestion
 
-- FastAPI backend (`backend/`) with strict GitHub URL validation, PostgreSQL + `pgvector` SQLAlchemy models, Alembic initial migration (`001_initial_schema.py`), health & sanitized settings endpoints, and repository registration API.
-- React + Vite + TypeScript + Tailwind CSS frontend (`frontend/`) with dark/light theme support, 10-section navigation shell, Dashboard, Repositories import/management page, and Settings view.
-- Docker Compose setup (`docker-compose.yml`) running `pgvector/pgvector:pg16` on host port `5433`.
+- **Phase 1 (Foundation):** FastAPI + PostgreSQL/pgvector (`docker-compose.yml`), Alembic migrations (`001`–`002`), strict GitHub URL validation, and dark-first React/Vite developer UI.
+- **Phase 2 (Ingestion & Explorer):** Async shallow Git cloning (`core.hooksPath=/dev/null`, timeout & size limits), `.gitignore` & secret exclusion, Tree-sitter AST parsing (Python, Java + Spring Boot annotations, JS, TS/TSX), AST-aware chunking, transactional DB persistence, live progress polling, and the **Repository Explorer** UI (`/explorer`) with syntax highlighting, search, AST symbols, and dependency navigation.
 
 ## Quick Start (Local Development)
 
@@ -16,7 +15,6 @@ CogniCode is an AI-powered repository intelligence and developer onboarding plat
 ```powershell
 docker compose up -d
 ```
-Ensure Docker Desktop is running. The database listens on `localhost:5433` (`cognicode` / `cognicode_dev_password` / DB `cognicode`).
 
 ### 2. Configure & Run Backend
 ```powershell
@@ -33,7 +31,7 @@ npm run dev
 ```
 Open `http://localhost:5173`.
 
-### 4. Run Tests & Typechecks
+### 4. Run Tests & Production Build
 ```powershell
 backend\.venv\Scripts\pytest.exe backend\tests -v
 cd frontend; npm run build

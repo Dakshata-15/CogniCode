@@ -11,6 +11,7 @@ from sqlalchemy.orm import selectinload
 
 from app.config import get_settings
 from app.database import get_db
+from app.ingestion.pipeline import schedule_ingestion
 from app.ingestion.url_validator import InvalidGitHubUrlError, validate_github_repo_url
 from app.models.enums import VersionStatus
 from app.models.repository import Repository, RepositoryVersion
@@ -85,16 +86,17 @@ async def register_repository(
 
         initial_version = RepositoryVersion(
             repository_id=repo.id,
-            commit_sha="pending-ingestion",
+            commit_sha=f"queued-{uuid.uuid4().hex[:12]}",
             status=VersionStatus.QUEUED,
             progress_pct=0,
             stats_json={
-                "phase": "Phase 1 - Foundation",
-                "note": "Queued for Phase 2 Git cloning and Tree-sitter AST indexing.",
+                "note": "Queued for Git cloning and Tree-sitter AST indexing.",
             },
         )
         db.add(initial_version)
         await db.commit()
+
+        schedule_ingestion(repo.id, initial_version.id)
 
         reloaded = await db.scalar(
             select(Repository)
@@ -158,6 +160,65 @@ async def get_repository(
     if repo is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Repository not found.")
     return _to_repository_response(repo)
+
+
+@router.post("/{repo_id}/reingest", response_model=RepositoryResponse, status_code=status.HTTP_202_ACCEPTED)
+async def reingest_repository(
+    repo_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> RepositoryResponse:
+    """Queue a fresh ingestion run for an existing repository."""
+    try:
+        repo = await db.scalar(
+            select(Repository)
+            .options(selectinload(Repository.versions))
+            .where(Repository.id == repo_id)
+        )
+        if repo is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Repository not found."
+            )
+
+        in_progress = {
+            VersionStatus.QUEUED,
+            VersionStatus.CLONING,
+            VersionStatus.DISCOVERING_FILES,
+            VersionStatus.PARSING,
+            VersionStatus.INDEXING,
+            VersionStatus.EMBEDDING,
+        }
+        latest = repo.versions[0] if repo.versions else None
+        if latest is not None and latest.status in in_progress:
+            return _to_repository_response(repo)
+
+        new_version = RepositoryVersion(
+            repository_id=repo.id,
+            commit_sha=f"queued-{uuid.uuid4().hex[:12]}",
+            status=VersionStatus.QUEUED,
+            progress_pct=0,
+            stats_json={"note": "Manual re-ingestion queued."},
+        )
+        db.add(new_version)
+        await db.commit()
+
+        schedule_ingestion(repo.id, new_version.id)
+
+        reloaded = await db.scalar(
+            select(Repository)
+            .options(selectinload(Repository.versions))
+            .where(Repository.id == repo.id)
+        )
+        assert reloaded is not None
+        return _to_repository_response(reloaded)
+    except HTTPException:
+        raise
+    except SQLAlchemyError as exc:
+        await db.rollback()
+        logger.error("Database failure re-ingesting repository: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database unavailable.",
+        ) from exc
 
 
 @router.delete("/{repo_id}", status_code=status.HTTP_204_NO_CONTENT)

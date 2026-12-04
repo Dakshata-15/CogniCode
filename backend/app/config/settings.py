@@ -8,6 +8,7 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+_BACKEND_DIR = Path(__file__).resolve().parents[2]
 _PLACEHOLDER_PREFIXES = ("your_", "changeme", "placeholder", "sk-example")
 
 
@@ -24,7 +25,7 @@ class Settings(BaseSettings):
     """Typed runtime settings for the CogniCode FastAPI backend."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=str(_BACKEND_DIR / ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -45,9 +46,11 @@ class Settings(BaseSettings):
     )
 
     # Ingestion Limits & Security
-    repo_storage_dir: Path = Path("./data/repos")
+    repo_storage_dir: Path = _BACKEND_DIR / "data" / "repos"
     max_file_size_bytes: int = 524_288  # 512 KB
     max_repo_size_mb: int = 100
+    clone_timeout_seconds: int = 120
+    github_api_timeout_seconds: int = 15
     allowed_github_hosts: List[str] = Field(default_factory=lambda: ["github.com"])
 
     # AI / Retrieval

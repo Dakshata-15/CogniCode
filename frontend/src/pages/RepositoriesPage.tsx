@@ -1,15 +1,18 @@
 import { FormEvent, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   AlertCircle,
+  Code2,
   ExternalLink,
   FolderGit2,
   Plus,
   RefreshCw,
+  RotateCw,
   Trash2,
 } from "lucide-react";
 import { ApiError, apiClient } from "../services/api";
 import type { Repository } from "../types/api";
-import { StatusBadge } from "../components/StatusBadge";
+import { StatusBadge, isIngestionActive } from "../components/StatusBadge";
 
 const GITHUB_URL_HINT = "https://github.com/owner/repository";
 
@@ -22,22 +25,33 @@ export function RepositoriesPage() {
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  async function fetchRepos() {
-    setLoading(true);
-    setError(null);
+  async function fetchRepos(silent = false) {
+    if (!silent) setLoading(true);
     try {
       const data = await apiClient.listRepositories();
       setRepos(data.items);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load repositories.");
+      if (!silent) {
+        setError(err instanceof Error ? err.message : "Failed to load repositories.");
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }
 
   useEffect(() => {
     fetchRepos();
   }, []);
+
+  // Poll live ingestion progress while any repository snapshot is active
+  useEffect(() => {
+    const anyActive = repos.some((r) => isIngestionActive(r.latest_version?.status));
+    if (!anyActive) return;
+    const timer = window.setInterval(() => {
+      fetchRepos(true);
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [repos]);
 
   async function handleImport(event: FormEvent) {
     event.preventDefault();
@@ -57,7 +71,7 @@ export function RepositoriesPage() {
       setRepoUrl("");
       setDefaultBranch("");
       setSuccessMsg(
-        `Registered ${created.owner}/${created.name}. Initial snapshot queued (Phase 2 adds Git cloning & AST parsing).`
+        `Registered ${created.owner}/${created.name}. Background cloning and Tree-sitter AST ingestion started.`
       );
     } catch (err) {
       if (err instanceof ApiError) {
@@ -67,6 +81,17 @@ export function RepositoriesPage() {
       }
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleReingest(repo: Repository) {
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      const updated = await apiClient.reingestRepository(repo.id);
+      setRepos((prev) => prev.map((r) => (r.id === repo.id ? updated : r)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to queue re-ingestion.");
     }
   }
 
@@ -87,12 +112,12 @@ export function RepositoriesPage() {
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Repositories</h1>
           <p className="text-sm text-ink-secondary mt-1">
-            Import public GitHub repositories for AST analysis, hybrid RAG indexing, and change tracking.
+            Import public GitHub repositories for automated cloning, Tree-sitter AST analysis, and code indexing.
           </p>
         </div>
         <button
           type="button"
-          onClick={fetchRepos}
+          onClick={() => fetchRepos()}
           disabled={loading}
           className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface-1 px-3 py-1.5 text-xs font-medium text-ink-secondary hover:text-ink-primary transition-colors cursor-pointer"
         >
@@ -178,47 +203,129 @@ export function RepositoriesPage() {
           </div>
         ) : (
           <div className="divide-y divide-border-subtle">
-            {repos.map((repo) => (
-              <div
-                key={repo.id}
-                className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 hover:bg-surface-2/40 transition-colors"
-              >
-                <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-2.5">
-                    <span className="font-mono text-sm font-semibold truncate">
-                      {repo.owner}/{repo.name}
-                    </span>
-                    {repo.latest_version && <StatusBadge status={repo.latest_version.status} />}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-3 text-xs text-ink-muted">
-                    <a
-                      href={repo.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 hover:text-accent-cyan"
-                    >
-                      {repo.url}
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
-                    <span>·</span>
-                    <span>Branch: {repo.default_branch}</span>
-                    <span>·</span>
-                    <span className="font-mono">
-                      Snapshot: {repo.latest_version?.commit_sha ?? "none"}
-                    </span>
-                  </div>
-                </div>
+            {repos.map((repo) => {
+              const ver = repo.latest_version;
+              const active = isIngestionActive(ver?.status);
+              const completed =
+                repo.active_version_id !== null ||
+                ver?.status === "COMPLETED" ||
+                ver?.status === "READY";
+              const langs = Object.entries(ver?.languages_json ?? {});
 
-                <button
-                  type="button"
-                  onClick={() => handleDelete(repo)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle px-2.5 py-1.5 text-xs text-ink-secondary hover:border-rose-500/40 hover:text-rose-400 transition-colors cursor-pointer"
+              return (
+                <div
+                  key={repo.id}
+                  className="px-5 py-4 hover:bg-surface-2/30 transition-colors space-y-3"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Remove
-                </button>
-              </div>
-            ))}
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2.5">
+                        <span className="font-mono text-sm font-semibold truncate">
+                          {repo.owner}/{repo.name}
+                        </span>
+                        {ver && <StatusBadge status={ver.status} />}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 text-xs text-ink-muted">
+                        <a
+                          href={repo.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 hover:text-accent-cyan"
+                        >
+                          {repo.url}
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                        <span>·</span>
+                        <span>Branch: {repo.default_branch}</span>
+                        <span>·</span>
+                        <span className="font-mono">
+                          Commit: {ver?.commit_sha ? ver.commit_sha.slice(0, 12) : "none"}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {completed && (
+                        <Link
+                          to={`/explorer?repo=${repo.id}`}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-accent-cyan/40 bg-accent-cyan/10 px-2.5 py-1.5 text-xs font-medium text-accent-cyan hover:bg-accent-cyan/20 transition-colors"
+                        >
+                          <Code2 className="h-3.5 w-3.5" />
+                          Explore
+                        </Link>
+                      )}
+                      {!active && (
+                        <button
+                          type="button"
+                          onClick={() => handleReingest(repo)}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle px-2.5 py-1.5 text-xs text-ink-secondary hover:text-ink-primary transition-colors cursor-pointer"
+                        >
+                          <RotateCw className="h-3.5 w-3.5" />
+                          Re-ingest
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(repo)}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle px-2.5 py-1.5 text-xs text-ink-secondary hover:border-rose-500/40 hover:text-rose-400 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+
+                  {active && ver && (
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px] text-ink-muted font-mono">
+                        <span>Ingestion in progress...</span>
+                        <span>{ver.progress_pct}%</span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-surface-2 overflow-hidden">
+                        <div
+                          className="h-full bg-accent-violet transition-all duration-300"
+                          style={{ width: `${Math.max(5, ver.progress_pct)}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {ver?.status === "FAILED" && ver.error_message && (
+                    <div className="rounded border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300 font-mono">
+                      {ver.error_message}
+                    </div>
+                  )}
+
+                  {completed && ver && (
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-secondary">
+                      {ver.stats_json.files_indexed !== undefined && (
+                        <span className="rounded bg-surface-2 px-2 py-0.5 font-mono">
+                          {ver.stats_json.files_indexed} files
+                        </span>
+                      )}
+                      {ver.stats_json.symbols_extracted !== undefined && (
+                        <span className="rounded bg-surface-2 px-2 py-0.5 font-mono">
+                          {ver.stats_json.symbols_extracted} symbols
+                        </span>
+                      )}
+                      {ver.stats_json.chunks_created !== undefined && (
+                        <span className="rounded bg-surface-2 px-2 py-0.5 font-mono">
+                          {ver.stats_json.chunks_created} chunks
+                        </span>
+                      )}
+                      {langs.map(([lang, count]) => (
+                        <span
+                          key={lang}
+                          className="rounded border border-border-subtle px-2 py-0.5 font-mono text-ink-muted"
+                        >
+                          {lang}: {count}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

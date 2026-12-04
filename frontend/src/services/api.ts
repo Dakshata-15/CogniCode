@@ -1,8 +1,11 @@
 import type {
+  ExplorerSearchResponse,
+  FileContentResponse,
   HealthStatus,
   PublicSettings,
   Repository,
   RepositoryListResponse,
+  RepositoryTreeResponse,
 } from "../types/api";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/api/v1";
@@ -56,6 +59,18 @@ export const apiClient = {
         default_branch: defaultBranch?.trim() || undefined,
       }),
     }),
+  reingestRepository: (repoId: string) =>
+    request<Repository>(`/repositories/${repoId}/reingest`, { method: "POST" }),
   deleteRepository: (repoId: string) =>
     request<void>(`/repositories/${repoId}`, { method: "DELETE" }),
+  getRepositoryTree: (repoId: string) =>
+    request<RepositoryTreeResponse>(`/repositories/${repoId}/tree`),
+  getRepositoryFile: (repoId: string, filePath: string) =>
+    request<FileContentResponse>(
+      `/repositories/${repoId}/files?path=${encodeURIComponent(filePath)}`
+    ),
+  searchExplorer: (repoId: string, query: string) =>
+    request<ExplorerSearchResponse>(
+      `/repositories/${repoId}/search?q=${encodeURIComponent(query)}`
+    ),
 };

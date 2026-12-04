@@ -86,7 +86,12 @@ async def test_register_repository_rejects_invalid_url() -> None:
 
 
 @pytest.mark.asyncio
-async def test_register_and_list_repositories_flow() -> None:
+async def test_register_and_list_repositories_flow(monkeypatch: pytest.MonkeyPatch) -> None:
+    scheduled: list[tuple[uuid.UUID, uuid.UUID]] = []
+    monkeypatch.setattr(
+        "app.api.repositories.schedule_ingestion",
+        lambda repo_id, version_id: scheduled.append((repo_id, version_id)),
+    )
     now = datetime.now(timezone.utc)
     repo_id = uuid.uuid4()
     version_id = uuid.uuid4()

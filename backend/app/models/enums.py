@@ -6,8 +6,11 @@ from enum import StrEnum
 class VersionStatus(StrEnum):
     QUEUED = "QUEUED"
     CLONING = "CLONING"
+    DISCOVERING_FILES = "DISCOVERING_FILES"
     PARSING = "PARSING"
+    INDEXING = "INDEXING"
     EMBEDDING = "EMBEDDING"
+    COMPLETED = "COMPLETED"
     READY = "READY"
     FAILED = "FAILED"
 

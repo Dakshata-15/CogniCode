@@ -1,6 +1,7 @@
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { MainLayout } from "./layouts/MainLayout";
 import { DashboardPage } from "./pages/DashboardPage";
+import { ExplorerPage } from "./pages/ExplorerPage";
 import { RepositoriesPage } from "./pages/RepositoriesPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { PhasePlaceholderPage } from "./pages/PhasePlaceholderPage";
@@ -12,21 +13,7 @@ export function App() {
         <Route element={<MainLayout />}>
           <Route index element={<DashboardPage />} />
           <Route path="repositories" element={<RepositoriesPage />} />
-          <Route
-            path="explorer"
-            element={
-              <PhasePlaceholderPage
-                title="Repository Explorer"
-                phase="Phase 2"
-                description="Browse the indexed file tree, view syntax-highlighted source code, and inspect Tree-sitter extracted classes, functions, and Spring annotations."
-                plannedCapabilities={[
-                  "Interactive folder & file tree filtered from ignored/secret files",
-                  "Syntax-highlighted source viewer with line numbers",
-                  "Symbol & Spring Boot annotation inspector sidebar",
-                ]}
-              />
-            }
-          />
+          <Route path="explorer" element={<ExplorerPage />} />
           <Route
             path="chat"
             element={

@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   AlertTriangle,
   ArrowRight,
-  CheckCircle2,
+  Code2,
   Database,
+  FileCode2,
   FolderGit2,
   Server,
 } from "lucide-react";
@@ -44,6 +45,21 @@ export function DashboardPage() {
       active = false;
     };
   }, []);
+
+  const totals = useMemo(() => {
+    let files = 0;
+    let symbols = 0;
+    const languages = new Set<string>();
+    for (const r of repos) {
+      const stats = r.latest_version?.stats_json;
+      if (typeof stats?.files_indexed === "number") files += stats.files_indexed;
+      if (typeof stats?.symbols_extracted === "number") symbols += stats.symbols_extracted;
+      for (const lang of Object.keys(r.latest_version?.languages_json ?? {})) {
+        languages.add(lang);
+      }
+    }
+    return { files, symbols, languages: Array.from(languages) };
+  }, [repos]);
 
   return (
     <div className="space-y-6">
@@ -85,50 +101,57 @@ export function DashboardPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-lg border border-border-subtle bg-surface-1 p-4">
           <div className="flex items-center justify-between text-xs text-ink-muted">
-            <span>FastAPI Backend</span>
+            <span>System & Database</span>
             <Server className="h-4 w-4 text-accent-cyan" />
           </div>
           <div className="mt-2 text-lg font-semibold">
-            {loading ? "Checking..." : health ? "Online" : "Offline"}
-          </div>
-          <div className="mt-1 text-xs text-ink-secondary">
-            {health ? `${health.environment} · ${health.phase}` : "Awaiting API response"}
-          </div>
-        </div>
-
-        <div className="rounded-lg border border-border-subtle bg-surface-1 p-4">
-          <div className="flex items-center justify-between text-xs text-ink-muted">
-            <span>PostgreSQL + pgvector</span>
-            <Database className="h-4 w-4 text-accent-emerald" />
-          </div>
-          <div className="mt-2 text-lg font-semibold flex items-center gap-2">
             {loading
               ? "Checking..."
               : health?.database_connected && health?.pgvector_enabled
-                ? "Ready"
-                : health?.database_connected
-                  ? "Missing pgvector"
-                  : "Disconnected"}
-            {health?.database_connected && health?.pgvector_enabled && (
-              <CheckCircle2 className="h-4 w-4 text-accent-emerald" />
-            )}
+                ? "Healthy"
+                : "Degraded"}
           </div>
-          <div className="mt-1 text-xs text-ink-secondary">
-            Vector & relational snapshot storage
+          <div className="mt-1 text-xs text-ink-secondary flex items-center gap-1.5">
+            <Database className="h-3 w-3 text-accent-emerald" />
+            pgvector {health?.pgvector_enabled ? "enabled" : "unavailable"}
           </div>
         </div>
 
         <div className="rounded-lg border border-border-subtle bg-surface-1 p-4">
           <div className="flex items-center justify-between text-xs text-ink-muted">
-            <span>Registered Repositories</span>
+            <span>Imported Repositories</span>
             <FolderGit2 className="h-4 w-4 text-accent-violet" />
           </div>
           <div className="mt-2 text-lg font-semibold">{repos.length}</div>
           <div className="mt-1 text-xs text-ink-secondary">
-            Commit-isolated snapshots tracked
+            Commit-isolated snapshots
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-border-subtle bg-surface-1 p-4">
+          <div className="flex items-center justify-between text-xs text-ink-muted">
+            <span>Indexed Source Files</span>
+            <FileCode2 className="h-4 w-4 text-accent-emerald" />
+          </div>
+          <div className="mt-2 text-lg font-semibold">{totals.files}</div>
+          <div className="mt-1 text-xs text-ink-secondary">
+            {totals.languages.length > 0
+              ? totals.languages.slice(0, 4).join(", ")
+              : "Python, Java, JS, TS"}
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-border-subtle bg-surface-1 p-4">
+          <div className="flex items-center justify-between text-xs text-ink-muted">
+            <span>Extracted AST Symbols</span>
+            <Code2 className="h-4 w-4 text-accent-cyan" />
+          </div>
+          <div className="mt-2 text-lg font-semibold">{totals.symbols}</div>
+          <div className="mt-1 text-xs text-ink-secondary">
+            Classes, methods & Spring layers
           </div>
         </div>
       </div>
@@ -142,7 +165,7 @@ export function DashboardPage() {
         </div>
         {repos.length === 0 ? (
           <div className="p-8 text-center text-sm text-ink-secondary">
-            No repositories imported yet. Register a public GitHub URL in the Repositories page to validate Phase 1 end-to-end persistence.
+            No repositories imported yet. Register a public GitHub repository to start AST indexing.
           </div>
         ) : (
           <div className="divide-y divide-border-subtle">
@@ -155,11 +178,21 @@ export function DashboardPage() {
                   <div className="text-xs text-ink-muted mt-0.5">
                     Branch: {repo.default_branch} · Commit:{" "}
                     <span className="font-mono">
-                      {repo.latest_version?.commit_sha ?? "none"}
+                      {repo.latest_version?.commit_sha.slice(0, 12) ?? "none"}
                     </span>
                   </div>
                 </div>
-                {repo.latest_version && <StatusBadge status={repo.latest_version.status} />}
+                <div className="flex items-center gap-2.5">
+                  {repo.latest_version && <StatusBadge status={repo.latest_version.status} />}
+                  {repo.active_version_id && (
+                    <Link
+                      to={`/explorer?repo=${repo.id}`}
+                      className="text-xs text-accent-cyan hover:underline"
+                    >
+                      Explore
+                    </Link>
+                  )}
+                </div>
               </div>
             ))}
           </div>
