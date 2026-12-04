@@ -1,7 +1,10 @@
 import type {
+  AskQuestionResponse,
   BenchmarkQuestion,
   BenchmarkResult,
   BenchmarkRunSummaryResponse,
+  ChatMessage,
+  Conversation,
   ExplorerSearchResponse,
   FileContentResponse,
   GenerateEmbeddingsResponse,
@@ -19,9 +22,11 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/api/v1";
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  detail: unknown;
+  constructor(status: number, message: string, detail?: unknown) {
     super(message);
     this.status = status;
+    this.detail = detail;
   }
 }
 
@@ -35,16 +40,29 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
 
   if (!response.ok) {
-    let detail = `Request failed with status ${response.status}`;
+    let message = `Request failed with status ${response.status}`;
+    let rawDetail: unknown = undefined;
     try {
-      const body = (await response.json()) as { detail?: string };
-      if (body?.detail) {
-        detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
+      const body = (await response.json()) as { detail?: unknown };
+      if (body?.detail !== undefined) {
+        rawDetail = body.detail;
+        if (typeof body.detail === "string") {
+          message = body.detail;
+        } else if (
+          typeof body.detail === "object" &&
+          body.detail !== null &&
+          "message" in body.detail &&
+          typeof (body.detail as { message: unknown }).message === "string"
+        ) {
+          message = (body.detail as { message: string }).message;
+        } else {
+          message = JSON.stringify(body.detail);
+        }
       }
     } catch {
       // Ignore JSON parse error on non-JSON error responses
     }
-    throw new ApiError(response.status, detail);
+    throw new ApiError(response.status, message, rawDetail);
   }
 
   if (response.status === 204) {
@@ -91,7 +109,9 @@ export const apiClient = {
     }),
   listBenchmarkQuestions: (repoSlug?: string) =>
     request<BenchmarkQuestion[]>(
-      repoSlug ? `/benchmarks/questions?repo_slug=${encodeURIComponent(repoSlug)}` : "/benchmarks/questions"
+      repoSlug
+        ? `/benchmarks/questions?repo_slug=${encodeURIComponent(repoSlug)}`
+        : "/benchmarks/questions"
     ),
   seedBenchmarkQuestions: () =>
     request<{ inserted: number; total: number }>("/benchmarks/seed", { method: "POST" }),
@@ -101,4 +121,27 @@ export const apiClient = {
       body: JSON.stringify({ repository_id: repositoryId, run_name: runName, modes }),
     }),
   listBenchmarkResults: () => request<BenchmarkResult[]>("/benchmarks/results"),
+  listConversations: (repoId: string) =>
+    request<Conversation[]>(`/repositories/${repoId}/conversations`),
+  createConversation: (repoId: string, title?: string) =>
+    request<Conversation>(`/repositories/${repoId}/conversations`, {
+      method: "POST",
+      body: JSON.stringify({ title }),
+    }),
+  listMessages: (repoId: string, conversationId: string) =>
+    request<ChatMessage[]>(
+      `/repositories/${repoId}/conversations/${conversationId}/messages`
+    ),
+  deleteConversation: (repoId: string, conversationId: string) =>
+    request<void>(`/repositories/${repoId}/conversations/${conversationId}`, {
+      method: "DELETE",
+    }),
+  askQuestion: (repoId: string, conversationId: string, question: string, topK = 8) =>
+    request<AskQuestionResponse>(
+      `/repositories/${repoId}/conversations/${conversationId}/ask`,
+      {
+        method: "POST",
+        body: JSON.stringify({ question, top_k: topK }),
+      }
+    ),
 };

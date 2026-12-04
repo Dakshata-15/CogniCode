@@ -1,6 +1,7 @@
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { MainLayout } from "./layouts/MainLayout";
 import { BenchmarksPage } from "./pages/BenchmarksPage";
+import { ChatPage } from "./pages/ChatPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { ExplorerPage } from "./pages/ExplorerPage";
 import { RepositoriesPage } from "./pages/RepositoriesPage";
@@ -15,21 +16,7 @@ export function App() {
           <Route index element={<DashboardPage />} />
           <Route path="repositories" element={<RepositoriesPage />} />
           <Route path="explorer" element={<ExplorerPage />} />
-          <Route
-            path="chat"
-            element={
-              <PhasePlaceholderPage
-                title="AI Code Chat"
-                phase="Phase 4"
-                description="Evidence-verified repository Q&A powered by Hybrid RAG (pgvector + BM25 + RRF) and an independent citation verifier."
-                plannedCapabilities={[
-                  "Repository-scoped conversation threads",
-                  "VERIFIED / PARTIALLY VERIFIED / INSUFFICIENT EVIDENCE badges",
-                  "Expandable line-level citations linking directly to source code",
-                ]}
-              />
-            }
-          />
+          <Route path="chat" element={<ChatPage />} />
           <Route
             path="architecture"
             element={

@@ -28,6 +28,7 @@ class _CachedChunkRecord:
 @dataclass(slots=True)
 class _BM25SnapshotIndex:
     records: list[_CachedChunkRecord]
+    corpus_token_sets: list[set[str]]
     bm25: BM25Okapi
 
 
@@ -88,7 +89,12 @@ async def _load_or_build_index(
         for r in rows
     ]
     corpus = [_build_weighted_tokens(rec) or ["_empty_"] for rec in records]
-    index = _BM25SnapshotIndex(records=records, bm25=BM25Okapi(corpus))
+    corpus_token_sets = [set(doc) for doc in corpus]
+    index = _BM25SnapshotIndex(
+        records=records,
+        corpus_token_sets=corpus_token_sets,
+        bm25=BM25Okapi(corpus),
+    )
     _INDEX_CACHE[version_id] = index
     if len(_INDEX_CACHE) > _MAX_CACHED_VERSIONS:
         _INDEX_CACHE.popitem(last=False)
@@ -113,12 +119,19 @@ async def search_bm25(
 
     raw_scores = index.bm25.get_scores(query_tokens)
     q_lower = query.strip().lower()
+    query_token_set = set(query_tokens)
 
     scored_indices: list[tuple[int, float]] = []
     for idx, base_score in enumerate(raw_scores):
         rec = index.records[idx]
+        doc_tokens = index.corpus_token_sets[idx]
+        overlap_count = len(query_token_set & doc_tokens)
         score = float(base_score)
-        # Small exact-identifier tie-breaker when raw query matches symbol name or path substring
+
+        # Lexical fallback for tiny snapshots (<= 3 chunks) where BM25Okapi IDF collapses to <= 0
+        if score <= 0 and overlap_count > 0 and len(index.records) <= 3:
+            score = round(0.25 * (overlap_count / len(query_token_set)), 6)
+
         if score > 0 or (rec.symbol_name and q_lower in rec.symbol_name.lower()) or (q_lower in rec.file_path.lower()):
             if rec.symbol_name and rec.symbol_name.lower() == q_lower:
                 score += 2.5

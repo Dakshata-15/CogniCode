@@ -54,7 +54,9 @@ class Settings(BaseSettings):
     allowed_github_hosts: List[str] = Field(default_factory=lambda: ["github.com"])
 
     # AI / Retrieval
+    llm_provider: str = "openai"
     openai_api_key: str = ""
+    openai_base_url: str | None = None
     openai_embedding_model: str = "text-embedding-3-small"
     openai_chat_model: str = "gpt-4o-mini"
     embedding_dimensions: int = 1536

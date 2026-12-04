@@ -47,11 +47,13 @@ export interface PublicSettings {
   max_file_size_bytes: number;
   max_repo_size_mb: number;
   allowed_github_hosts: string[];
+  llm_provider: string;
   openai_embedding_model: string;
   openai_chat_model: string;
   embedding_dimensions: number;
   enable_reranker: boolean;
   openai_configured: boolean;
+  llm_configured: boolean;
   github_token_configured: boolean;
   webhook_secret_configured: boolean;
 }
@@ -260,4 +262,74 @@ export interface BenchmarkRunSummaryResponse {
   questions_evaluated: number;
   results: BenchmarkResult[];
   skipped_modes: { mode: RetrievalMode; reason: string }[];
+}
+
+export type EvidenceStatus =
+  | "VERIFIED"
+  | "PARTIALLY_VERIFIED"
+  | "INSUFFICIENT_EVIDENCE";
+
+export type MessageRole = "USER" | "ASSISTANT";
+
+export interface Citation {
+  file_path: string;
+  start_line: number;
+  end_line: number;
+  quoted_snippet: string;
+  explanation: string;
+  claim_statement: string;
+  claim_type: string;
+  verified: boolean;
+}
+
+export interface Conversation {
+  id: string;
+  repository_id: string;
+  version_id: string | null;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  conversation_id: string;
+  role: MessageRole;
+  content: string;
+  evidence_status: EvidenceStatus | null;
+  citations_json: Citation[];
+  retrieval_debug_json: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface AskQuestionResponse {
+  conversation_id: string;
+  user_message: ChatMessage;
+  assistant_message: ChatMessage;
+  evidence_status: EvidenceStatus;
+  citations: Citation[];
+  rejected_citations: Record<string, unknown>[];
+  retrieval_mode: string;
+  degraded_reason: string | null;
+  latency_ms: number;
+}
+
+export interface RetrievedEvidenceSnippet {
+  file_path: string;
+  symbol_name: string | null;
+  start_line: number;
+  end_line: number;
+  language: string;
+  score: number;
+  content: string;
+}
+
+export interface LLMUnavailableDetail {
+  code: string;
+  message: string;
+  provider?: string;
+  model?: string;
+  retrieval_mode?: string;
+  degraded_reason?: string | null;
+  retrieved_chunks?: RetrievedEvidenceSnippet[];
 }

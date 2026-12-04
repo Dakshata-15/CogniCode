@@ -141,12 +141,12 @@ async def test_bm25_pgvector_hybrid_isolation_and_api() -> None:
                     )
                 return ch
 
-            # v1 has legacyLegacyToken (must NOT leak into v2 searches)
+            # v1 has legacyDeprecatedMarker (must NOT leak into v2 searches)
             await add_file_chunk(
                 v1,
                 "legacy/old_auth.py",
-                "legacyLegacyToken",
-                "def legacyLegacyToken():\n    return 'old'\n",
+                "legacyDeprecatedMarker",
+                "def legacyDeprecatedMarker():\n    return 'old'\n",
                 _basis_vector(10),
             )
             # v2 has payment & auth chunks
@@ -181,7 +181,7 @@ async def test_bm25_pgvector_hybrid_isolation_and_api() -> None:
             assert len(bm25_hits) >= 1
             assert bm25_hits[0].chunk_id == ch_pay.id
             assert all(h.version_id == v2.id and h.repository_id == repo_a.id for h in bm25_hits)
-            assert not await search_bm25(repo_a.id, v2.id, "legacyLegacyToken", db, top_k=5)
+            assert not await search_bm25(repo_a.id, v2.id, "legacyDeprecatedMarker", db, top_k=5)
 
             # 2. pgvector cosine similarity retrieval + isolation
             vec_hits = await search_vector_by_embedding(

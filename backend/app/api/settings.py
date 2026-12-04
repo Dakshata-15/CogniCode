@@ -18,11 +18,13 @@ async def read_public_settings() -> PublicSettingsResponse:
         max_file_size_bytes=s.max_file_size_bytes,
         max_repo_size_mb=s.max_repo_size_mb,
         allowed_github_hosts=s.allowed_github_hosts,
+        llm_provider=s.llm_provider,
         openai_embedding_model=s.openai_embedding_model,
         openai_chat_model=s.openai_chat_model,
         embedding_dimensions=s.embedding_dimensions,
         enable_reranker=s.enable_reranker,
         openai_configured=s.openai_configured,
+        llm_configured=s.openai_configured,
         github_token_configured=s.github_token_configured,
         webhook_secret_configured=s.webhook_secret_configured,
     )
