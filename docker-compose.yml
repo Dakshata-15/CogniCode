@@ -1,0 +1,22 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: cognicode-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cognicode
+      POSTGRES_PASSWORD: cognicode_dev_password
+      POSTGRES_DB: cognicode
+    ports:
+      - "5433:5432"
+    volumes:
+      - cognicode_pgdata:/var/lib/postgresql/data
+      - ./backend/app/database/init_pgvector.sql:/docker-entrypoint-initdb.d/01-init-pgvector.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cognicode -d cognicode"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  cognicode_pgdata:
