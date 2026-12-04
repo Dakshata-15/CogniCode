@@ -11,6 +11,12 @@ from sqlalchemy import delete, select
 from app.chunking.ast_chunker import build_ast_chunks
 from app.config import Settings, get_settings
 from app.database.session import AsyncSessionLocal
+from app.embeddings.openai_embedder import (
+    EmbeddingConfigError,
+    EmbeddingGenerationError,
+    compute_chunk_content_hash,
+    generate_embeddings_for_version,
+)
 from app.ingestion.file_discovery import discover_repository_files
 from app.ingestion.git_cloner import GitCloneError, temporary_git_clone
 from app.ingestion.github_client import GitHubMetadataError, fetch_repository_metadata
@@ -24,6 +30,7 @@ from app.models.repository import (
     Symbol,
 )
 from app.parsing.registry import parse_source_file, resolve_dependency_target
+from app.retrieval.bm25_retriever import invalidate_bm25_cache
 
 logger = logging.getLogger(__name__)
 
@@ -305,11 +312,44 @@ async def run_ingestion_job(
                                 start_line=ch.start_line,
                                 end_line=ch.end_line,
                                 content=ch.content,
+                                content_hash=compute_chunk_content_hash(
+                                    ch.file_path, ch.symbol_name, ch.content
+                                ),
                                 token_count=ch.token_count,
                                 metadata_json=ch.metadata_json,
                             )
                         )
                         chunk_count += 1
+
+                await db.commit()
+                invalidate_bm25_cache(version.id)
+
+                # Optional Stage 5: Vector embeddings when OpenAI API key is configured
+                embeddings_status = "skipped_missing_api_key"
+                chunks_embedded = 0
+                embeddings_reused = 0
+                if cfg.openai_configured and chunk_count > 0:
+                    version.status = VersionStatus.EMBEDDING
+                    version.progress_pct = 90
+                    await db.commit()
+                    try:
+                        emb_summary = await generate_embeddings_for_version(
+                            version_id=version.id,
+                            db=db,
+                            settings=cfg,
+                        )
+                        embeddings_status = "completed"
+                        chunks_embedded = emb_summary.newly_embedded
+                        embeddings_reused = emb_summary.reused_from_cache
+                    except (EmbeddingConfigError, EmbeddingGenerationError) as emb_exc:
+                        await db.rollback()
+                        embeddings_status = f"failed: {_sanitize_error(str(emb_exc))}"
+                        logger.warning(
+                            "Embedding stage failed for %s/%s; keeping AST index: %s",
+                            repo.owner,
+                            repo.name,
+                            embeddings_status,
+                        )
 
                 warnings = [w for pr in parse_results for w in pr.warnings]
                 version.status = VersionStatus.COMPLETED
@@ -320,6 +360,9 @@ async def run_ingestion_job(
                     "symbols_extracted": len(symbol_id_by_qname),
                     "dependencies_extracted": dep_count,
                     "chunks_created": chunk_count,
+                    "embeddings_status": embeddings_status,
+                    "chunks_embedded": chunks_embedded,
+                    "embeddings_reused": embeddings_reused,
                     "excluded_ignored": discovery.excluded_ignored,
                     "excluded_binary_or_large": discovery.excluded_binary_or_large,
                     "excluded_secrets": discovery.excluded_secrets,

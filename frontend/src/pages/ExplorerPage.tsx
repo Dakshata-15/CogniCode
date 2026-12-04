@@ -3,8 +3,10 @@ import { Link, useSearchParams } from "react-router-dom";
 import {
   ArrowRight,
   Code2,
+  Cpu,
   FileCode2,
   GitFork,
+  Info,
   Search,
   Sparkles,
 } from "lucide-react";
@@ -14,10 +16,14 @@ import type {
   FileContentResponse,
   Repository,
   RepositoryTreeResponse,
+  RetrievalSearchResponse,
+  SearchEngineMode,
   TreeNode,
 } from "../types/api";
 import { FileTree } from "../components/FileTree";
 import { CodeViewer } from "../components/CodeViewer";
+
+type ExplorerSearchMode = SearchEngineMode | "filter";
 
 function findFirstFile(nodes: TreeNode[]): string | null {
   for (const node of nodes) {
@@ -40,7 +46,12 @@ export function ExplorerPage() {
   });
   const [fileData, setFileData] = useState<FileContentResponse | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchMode, setSearchMode] = useState<ExplorerSearchMode>("hybrid");
   const [searchHits, setSearchHits] = useState<ExplorerSearchHit[] | null>(null);
+  const [retrievalResp, setRetrievalResp] = useState<RetrievalSearchResponse | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [embeddingMsg, setEmbeddingMsg] = useState<string | null>(null);
+  const [embeddingBusy, setEmbeddingBusy] = useState(false);
   const [loadingTree, setLoadingTree] = useState(false);
   const [loadingFile, setLoadingFile] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -84,6 +95,8 @@ export function ExplorerPage() {
     setLoadingTree(true);
     setError(null);
     setSearchHits(null);
+    setRetrievalResp(null);
+    setEmbeddingMsg(null);
 
     apiClient
       .getRepositoryTree(selectedRepoId)
@@ -138,7 +151,6 @@ export function ExplorerPage() {
   function openFile(filePath: string, line?: number | null) {
     setSelectedPath(filePath);
     setHighlightLine(line ?? null);
-    setSearchHits(null);
     const next = new URLSearchParams();
     next.set("repo", selectedRepoId);
     next.set("file", filePath);
@@ -148,15 +160,45 @@ export function ExplorerPage() {
 
   async function handleSearch(event: FormEvent) {
     event.preventDefault();
-    if (!selectedRepoId || !searchQuery.trim()) {
+    const q = searchQuery.trim();
+    if (!selectedRepoId || !q) {
       setSearchHits(null);
+      setRetrievalResp(null);
       return;
     }
+    setError(null);
+    setSearching(true);
     try {
-      const res = await apiClient.searchExplorer(selectedRepoId, searchQuery.trim());
-      setSearchHits(res.hits);
+      if (searchMode === "filter") {
+        setRetrievalResp(null);
+        const res = await apiClient.searchExplorer(selectedRepoId, q);
+        setSearchHits(res.hits);
+      } else {
+        setSearchHits(null);
+        const res = await apiClient.searchCode(selectedRepoId, searchMode, q, 10);
+        setRetrievalResp(res);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Search failed.");
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  async function handleGenerateEmbeddings() {
+    if (!selectedRepoId) return;
+    setError(null);
+    setEmbeddingMsg(null);
+    setEmbeddingBusy(true);
+    try {
+      const res = await apiClient.generateEmbeddings(selectedRepoId);
+      setEmbeddingMsg(
+        `Embeddings ready (${res.model_name}): ${res.newly_embedded} generated, ${res.reused_from_cache} reused across ${res.total_chunks} chunks.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to generate embeddings.");
+    } finally {
+      setEmbeddingBusy(false);
     }
   }
 
@@ -185,7 +227,7 @@ export function ExplorerPage() {
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Repository Explorer</h1>
           <p className="text-xs text-ink-secondary mt-0.5">
-            Browse filtered source files, inspect Tree-sitter AST symbols, and trace file imports & injections.
+            Search using natural-language questions or code identifiers (Hybrid RRF, BM25, Vector) and inspect AST symbols.
           </p>
         </div>
 
@@ -207,21 +249,80 @@ export function ExplorerPage() {
             ))}
           </select>
 
-          <form onSubmit={handleSearch} className="relative flex items-center">
-            <Search className="h-3.5 w-3.5 text-ink-muted absolute left-2.5 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                if (!e.target.value.trim()) setSearchHits(null);
-              }}
-              placeholder="Search files or symbols..."
-              className="w-56 rounded-md border border-border-subtle bg-surface-1 pl-8 pr-3 py-1.5 text-xs focus:border-accent-violet focus:outline-none"
-            />
-          </form>
+          {selectedRepoId && (
+            <button
+              type="button"
+              onClick={handleGenerateEmbeddings}
+              disabled={embeddingBusy}
+              className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface-1 px-2.5 py-1.5 text-xs font-medium text-ink-secondary hover:text-ink-primary disabled:opacity-50 cursor-pointer"
+            >
+              <Cpu className="h-3.5 w-3.5 text-accent-violet" />
+              {embeddingBusy ? "Embedding..." : "Generate Embeddings"}
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Hybrid / BM25 / Vector Search Bar */}
+      <form
+        onSubmit={handleSearch}
+        className="rounded-lg border border-border-subtle bg-surface-1 p-3 flex flex-wrap items-center gap-2"
+      >
+        <div className="relative flex-1 min-w-[240px] flex items-center">
+          <Search className="h-3.5 w-3.5 text-ink-muted absolute left-3 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              if (!e.target.value.trim()) {
+                setSearchHits(null);
+                setRetrievalResp(null);
+              }
+            }}
+            placeholder="Ask or search code (e.g. 'Where are pet types validated?' or 'processCreationForm')..."
+            className="w-full rounded-md border border-border-subtle bg-surface-0 pl-8 pr-3 py-1.5 text-xs focus:border-accent-violet focus:outline-none"
+          />
+        </div>
+
+        <div className="flex items-center rounded-md border border-border-subtle bg-surface-0 p-0.5 text-[11px]">
+          {(
+            [
+              { id: "hybrid", label: "Hybrid RRF" },
+              { id: "bm25", label: "BM25" },
+              { id: "vector", label: "Vector" },
+              { id: "filter", label: "File/Symbol" },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setSearchMode(tab.id)}
+              className={`rounded px-2.5 py-1 font-medium transition-colors cursor-pointer ${
+                searchMode === tab.id
+                  ? "bg-accent-violet text-white"
+                  : "text-ink-secondary hover:text-ink-primary"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <button
+          type="submit"
+          disabled={searching || !selectedRepoId}
+          className="rounded-md bg-accent-violet px-3.5 py-1.5 text-xs font-medium text-white hover:bg-accent-violet/90 disabled:opacity-50 cursor-pointer"
+        >
+          {searching ? "Searching..." : "Search"}
+        </button>
+      </form>
+
+      {embeddingMsg && (
+        <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+          {embeddingMsg}
+        </div>
+      )}
 
       {error && (
         <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
@@ -229,10 +330,85 @@ export function ExplorerPage() {
         </div>
       )}
 
+      {/* Hybrid / BM25 / Vector Ranked Results */}
+      {retrievalResp !== null && (
+        <div className="rounded-lg border border-border-subtle bg-surface-1 p-3 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="font-semibold">
+                Retrieval Results ({retrievalResp.total})
+              </span>
+              <span className="rounded bg-accent-violet/15 px-2 py-0.5 text-[10px] font-mono text-accent-violet">
+                {retrievalResp.mode}
+              </span>
+              <span className="text-ink-muted font-mono">{retrievalResp.latency_ms} ms</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRetrievalResp(null)}
+              className="text-accent-cyan hover:underline cursor-pointer"
+            >
+              Close results
+            </button>
+          </div>
+
+          {retrievalResp.degraded_reason && (
+            <div className="flex items-start gap-2 rounded border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-300">
+              <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+              <span>
+                Vector search unavailable ({retrievalResp.degraded_reason}). Showing exact BM25 keyword results.
+              </span>
+            </div>
+          )}
+
+          {retrievalResp.results.length === 0 ? (
+            <div className="text-xs text-ink-secondary py-2">
+              No matching code chunks found in this snapshot.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-2 max-h-72 overflow-y-auto">
+              {retrievalResp.results.map((hit, idx) => (
+                <button
+                  key={hit.chunk_id}
+                  type="button"
+                  onClick={() => openFile(hit.file_path, hit.start_line)}
+                  className="text-left rounded-md border border-border-subtle bg-surface-0 p-3 hover:border-accent-violet/60 transition-colors cursor-pointer space-y-1.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-mono text-ink-muted">#{idx + 1}</span>
+                      <span className="font-mono font-medium text-accent-cyan truncate">
+                        {hit.file_path}
+                      </span>
+                      <span className="rounded bg-surface-2 px-1.5 py-0.5 text-[10px] font-mono text-ink-secondary">
+                        L{hit.start_line}–L{hit.end_line}
+                      </span>
+                      {hit.symbol_name && (
+                        <span className="rounded bg-accent-violet/15 px-1.5 py-0.5 text-[10px] font-mono text-accent-violet">
+                          {hit.symbol_name}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 text-[10px] font-mono text-ink-muted">
+                      <span>score: {hit.score.toFixed(4)}</span>
+                      {hit.bm25_rank !== null && <span>· BM25 #{hit.bm25_rank}</span>}
+                      {hit.vector_rank !== null && <span>· Vec #{hit.vector_rank}</span>}
+                    </div>
+                  </div>
+                  <pre className="text-[11px] font-mono text-ink-secondary overflow-hidden whitespace-pre-wrap line-clamp-3 bg-surface-1 rounded p-2 border border-border-subtle/60">
+                    {hit.content}
+                  </pre>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {searchHits !== null && (
         <div className="rounded-lg border border-border-subtle bg-surface-1 p-3 space-y-2">
           <div className="flex items-center justify-between text-xs text-ink-muted">
-            <span>Search results ({searchHits.length})</span>
+            <span>File & Symbol Matches ({searchHits.length})</span>
             <button
               type="button"
               onClick={() => setSearchHits(null)}
@@ -249,7 +425,10 @@ export function ExplorerPage() {
                 <button
                   key={`${hit.file_path}-${hit.symbol_name ?? "file"}-${idx}`}
                   type="button"
-                  onClick={() => openFile(hit.file_path, hit.start_line)}
+                  onClick={() => {
+                    openFile(hit.file_path, hit.start_line);
+                    setSearchHits(null);
+                  }}
                   className="flex items-center justify-between rounded px-2.5 py-1.5 text-left text-xs hover:bg-surface-2 cursor-pointer"
                 >
                   <span className="font-mono truncate">
@@ -274,7 +453,7 @@ export function ExplorerPage() {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* File Tree */}
-        <div className="lg:col-span-3 rounded-lg border border-border-subtle bg-surface-1 flex flex-col max-h-[72vh]">
+        <div className="lg:col-span-3 rounded-lg border border-border-subtle bg-surface-1 flex flex-col max-h-[70vh]">
           <div className="border-b border-border-subtle px-3 py-2.5 flex items-center justify-between text-xs">
             <span className="font-semibold">Files</span>
             {treeData && (
@@ -299,7 +478,7 @@ export function ExplorerPage() {
         </div>
 
         {/* Source Code Viewer */}
-        <div className="lg:col-span-6 rounded-lg border border-border-subtle bg-surface-1 flex flex-col max-h-[72vh] overflow-hidden">
+        <div className="lg:col-span-6 rounded-lg border border-border-subtle bg-surface-1 flex flex-col max-h-[70vh] overflow-hidden">
           <div className="border-b border-border-subtle px-4 py-2.5 flex items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 min-w-0">
               <FileCode2 className="h-3.5 w-3.5 text-accent-cyan shrink-0" />
@@ -330,7 +509,7 @@ export function ExplorerPage() {
         </div>
 
         {/* AST Symbols & Dependencies */}
-        <div className="lg:col-span-3 rounded-lg border border-border-subtle bg-surface-1 flex flex-col max-h-[72vh] overflow-hidden">
+        <div className="lg:col-span-3 rounded-lg border border-border-subtle bg-surface-1 flex flex-col max-h-[70vh] overflow-hidden">
           <div className="border-b border-border-subtle px-3 py-2.5 flex items-center gap-1.5 text-xs font-semibold">
             <Sparkles className="h-3.5 w-3.5 text-accent-violet" />
             AST Symbols & Dependencies

@@ -166,3 +166,98 @@ export interface ExplorerSearchResponse {
   query: string;
   hits: ExplorerSearchHit[];
 }
+
+export type SearchEngineMode = "hybrid" | "bm25" | "vector";
+
+export interface RetrievedChunk {
+  chunk_id: string;
+  repository_id: string;
+  version_id: string;
+  file_path: string;
+  language: string;
+  symbol_name: string | null;
+  chunk_type: string;
+  start_line: number;
+  end_line: number;
+  content: string;
+  score: number;
+  retrieval_method: string;
+  bm25_score: number | null;
+  bm25_rank: number | null;
+  vector_score: number | null;
+  vector_rank: number | null;
+  rrf_score: number | null;
+}
+
+export interface RetrievalSearchResponse {
+  repository_id: string;
+  version_id: string;
+  query: string;
+  mode: string;
+  total: number;
+  latency_ms: number;
+  vector_used: boolean;
+  bm25_used: boolean;
+  degraded_reason: string | null;
+  results: RetrievedChunk[];
+}
+
+export interface GenerateEmbeddingsResponse {
+  repository_id: string;
+  version_id: string;
+  total_chunks: number;
+  reused_from_cache: number;
+  newly_embedded: number;
+  model_name: string;
+}
+
+export type RetrievalMode = "BM25" | "VECTOR" | "HYBRID_RRF" | "HYBRID_RERANK";
+
+export interface BenchmarkQuestion {
+  id: string;
+  repository_id: string | null;
+  repo_slug: string;
+  question: string;
+  expected_answer: string;
+  ground_truth_files: string[];
+  ground_truth_ranges: Record<string, unknown>[];
+  ground_truth_symbols: string[];
+  expected_evidence_state: string;
+  category: string;
+  created_at: string;
+}
+
+export interface BenchmarkResult {
+  id: string;
+  run_name: string;
+  retrieval_mode: RetrievalMode;
+  config_json: Record<string, unknown>;
+  recall_at_5: number;
+  mrr: number;
+  retrieval_latency_ms: number;
+  end_to_end_latency_ms: number | null;
+  citation_validity_rate: number;
+  citation_precision: number;
+  citation_relevance: number | null;
+  answer_correctness: number | null;
+  abstention_accuracy: number;
+  per_question_results: {
+    question_id: string;
+    question: string;
+    category: string;
+    ground_truth_files: string[];
+    top_retrieved_files: string[];
+    recall_at_5: number;
+    reciprocal_rank: number;
+    latency_ms: number;
+  }[];
+  created_at: string;
+}
+
+export interface BenchmarkRunSummaryResponse {
+  repository_id: string;
+  version_id: string;
+  questions_evaluated: number;
+  results: BenchmarkResult[];
+  skipped_modes: { mode: RetrievalMode; reason: string }[];
+}

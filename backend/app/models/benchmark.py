@@ -53,8 +53,12 @@ class BenchmarkResult(Base):
     config_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
     recall_at_5: Mapped[float] = mapped_column(Float, nullable=False)
     mrr: Mapped[float] = mapped_column(Float, nullable=False)
+    retrieval_latency_ms: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    end_to_end_latency_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
     citation_validity_rate: Mapped[float] = mapped_column(Float, nullable=False)
     citation_precision: Mapped[float] = mapped_column(Float, nullable=False)
+    citation_relevance: Mapped[float | None] = mapped_column(Float, nullable=True)
+    answer_correctness: Mapped[float | None] = mapped_column(Float, nullable=True)
     abstention_accuracy: Mapped[float] = mapped_column(Float, nullable=False)
     per_question_results: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, default=list, nullable=False

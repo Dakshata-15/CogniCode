@@ -1,5 +1,6 @@
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { MainLayout } from "./layouts/MainLayout";
+import { BenchmarksPage } from "./pages/BenchmarksPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { ExplorerPage } from "./pages/ExplorerPage";
 import { RepositoriesPage } from "./pages/RepositoriesPage";
@@ -86,20 +87,7 @@ export function App() {
               />
             }
           />
-          <Route
-            path="benchmarks"
-            element={
-              <PhasePlaceholderPage
-                title="Benchmark & Evaluation"
-                phase="Phase 3"
-                description="Quantitative retrieval evaluation comparing BM25, Vector, Hybrid RRF, and Reranked pipelines."
-                plannedCapabilities={[
-                  "Recall@5, MRR, citation validity, precision, and abstention accuracy",
-                  "Versioned benchmark runs persisted in PostgreSQL",
-                ]}
-              />
-            }
-          />
+          <Route path="benchmarks" element={<BenchmarksPage />} />
           <Route path="settings" element={<SettingsPage />} />
         </Route>
       </Routes>

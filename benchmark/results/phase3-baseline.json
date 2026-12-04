@@ -1,0 +1,23 @@
+{
+  "repository": "spring-projects/spring-petclinic",
+  "commit_sha": "1a87d2987d2cb7bd4247859db286b068cad1c40c",
+  "questions_evaluated": 22,
+  "results": [
+    {
+      "mode": "BM25",
+      "recall_at_5": 0.8636,
+      "mrr": 0.7254,
+      "retrieval_latency_ms": 10.29
+    }
+  ],
+  "skipped_modes": [
+    {
+      "mode": "VECTOR",
+      "reason": "OPENAI_API_KEY is not configured; skipping live vector evaluation instead of fabricating scores."
+    },
+    {
+      "mode": "HYBRID_RRF",
+      "reason": "OPENAI_API_KEY is not configured; skipping live vector evaluation instead of fabricating scores."
+    }
+  ]
+}

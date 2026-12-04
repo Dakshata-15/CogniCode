@@ -1,11 +1,18 @@
 import type {
+  BenchmarkQuestion,
+  BenchmarkResult,
+  BenchmarkRunSummaryResponse,
   ExplorerSearchResponse,
   FileContentResponse,
+  GenerateEmbeddingsResponse,
   HealthStatus,
   PublicSettings,
   Repository,
   RepositoryListResponse,
   RepositoryTreeResponse,
+  RetrievalMode,
+  RetrievalSearchResponse,
+  SearchEngineMode,
 } from "../types/api";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/api/v1";
@@ -73,4 +80,25 @@ export const apiClient = {
     request<ExplorerSearchResponse>(
       `/repositories/${repoId}/search?q=${encodeURIComponent(query)}`
     ),
+  searchCode: (repoId: string, mode: SearchEngineMode, query: string, topK = 10) =>
+    request<RetrievalSearchResponse>(`/repositories/${repoId}/search/${mode}`, {
+      method: "POST",
+      body: JSON.stringify({ query, top_k: topK }),
+    }),
+  generateEmbeddings: (repoId: string) =>
+    request<GenerateEmbeddingsResponse>(`/repositories/${repoId}/embeddings/generate`, {
+      method: "POST",
+    }),
+  listBenchmarkQuestions: (repoSlug?: string) =>
+    request<BenchmarkQuestion[]>(
+      repoSlug ? `/benchmarks/questions?repo_slug=${encodeURIComponent(repoSlug)}` : "/benchmarks/questions"
+    ),
+  seedBenchmarkQuestions: () =>
+    request<{ inserted: number; total: number }>("/benchmarks/seed", { method: "POST" }),
+  runBenchmark: (repositoryId: string, runName: string, modes: RetrievalMode[]) =>
+    request<BenchmarkRunSummaryResponse>("/benchmarks/run", {
+      method: "POST",
+      body: JSON.stringify({ repository_id: repositoryId, run_name: runName, modes }),
+    }),
+  listBenchmarkResults: () => request<BenchmarkResult[]>("/benchmarks/results"),
 };

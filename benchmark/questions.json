@@ -1,0 +1,399 @@
+[
+  {
+    "repo_slug": "spring-projects/spring-petclinic",
+    "category": "identifier",
+    "question": "Where is PetClinicApplication main entry point defined?",
+    "expected_answer": "PetClinicApplication defines the Spring Boot @SpringBootApplication entry point and main() method.",
+    "ground_truth_files": [
+      "src/main/java/org/springframework/samples/petclinic/PetClinicApplication.java"
+    ],
+    "ground_truth_ranges": [
+      {
+        "file": "src/main/java/org/springframework/samples/petclinic/PetClinicApplication.java",
+        "start_line": 28,
+        "end_line": 36
+      }
+    ],
+    "ground_truth_symbols": ["PetClinicApplication", "main"],
+    "expected_evidence_state": "VERIFIED"
+  },
+  {
+    "repo_slug": "spring-projects/spring-petclinic",
+    "category": "identifier",
+    "question": "How does OwnerController handle processFindForm pagination?",
+    "expected_answer": "OwnerController.processFindForm searches owners by last name and delegates pagination setup to addPaginationModel and findPaginatedForOwnersLastName.",
+    "ground_truth_files": [
+      "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java"
+    ],
+    "ground_truth_ranges": [
+      {
+        "file": "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java",
+        "start_line": 94,
+        "end_line": 146
+      }
+    ],
+    "ground_truth_symbols": ["OwnerController", "processFindForm", "addPaginationModel"],
+    "expected_evidence_state": "VERIFIED"
+  },
+  {
+    "repo_slug": "spring-projects/spring-petclinic",
+    "category": "conceptual",
+    "question": "How are new pet owners created and persisted via HTTP POST?",
+    "expected_answer": "OwnerController exposes @GetMapping(\"/owners/new\") and @PostMapping(\"/owners/new\") (processCreationForm) to validate and save new Owner entities.",
+    "ground_truth_files": [
+      "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java"
+    ],
+    "ground_truth_ranges": [
+      {
+        "file": "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java",
+        "start_line": 72,
+        "end_line": 87
+      }
+    ],
+    "ground_truth_symbols": ["initCreationForm", "processCreationForm"],
+    "expected_evidence_state": "VERIFIED"
+  },
+  {
+    "repo_slug": "spring-projects/spring-petclinic",
+    "category": "identifier",
+    "question": "Where is findByLastNameStartingWith declared in OwnerRepository?",
+    "expected_answer": "OwnerRepository defines findByLastNameStartingWith and findById query methods.",
+    "ground_truth_files": [
+      "src/main/java/org/springframework/samples/petclinic/owner/OwnerRepository.java"
+    ],
+    "ground_truth_ranges": [
+      {
+        "file": "src/main/java/org/springframework/samples/petclinic/owner/OwnerRepository.java",
+        "start_line": 36,
+        "end_line": 62
+      }
+    ],
+    "ground_truth_symbols": ["OwnerRepository", "findByLastNameStartingWith"],
+    "expected_evidence_state": "VERIFIED"
+  },
+  {
+    "repo_slug": "spring-projects/spring-petclinic",
+    "category": "conceptual",
+    "question": "Which class validates pet form submissions and checks for missing type or birth date?",
+    "expected_answer": "PetValidator implements Spring Validator and checks pet name, type, and birthDate in validate().",
+    "ground_truth_files": [
+      "src/main/java/org/springframework/samples/petclinic/owner/PetValidator.java"
+    ],
+    "ground_truth_ranges": [
+      {
+        "file": "src/main/java/org/springframework/samples/petclinic/owner/PetValidator.java",
+        "start_line": 32,
+        "end_line": 69
+      }
+    ],
+    "ground_truth_symbols": ["PetValidator", "validate", "supports"],
+    "expected_evidence_state": "VERIFIED"
+  },
+  {
+    "repo_slug": "spring-projects/spring-petclinic",
+    "category": "identifier",
+    "question": "Where is isDuplicatePetNameViolation implemented in PetController?",
+    "expected_answer": "PetController.isDuplicatePetNameViolation checks for duplicate pet names belonging to an owner.",
+    "ground_truth_files": [
+      "src/main/java/org/springframework/samples/petclinic/owner/PetController.java"
+    ],
+    "ground_truth_ranges": [
+      {
+        "file": "src/main/java/org/springframework/samples/petclinic/owner/PetController.java",
+        "start_line": 202,
+        "end_line": 205
+      }
+    ],
+    "ground_truth_symbols": ["PetController", "isDuplicatePetNameViolation"],
+    "expected_evidence_state": "VERIFIED"
+  },
+  {
+    "repo_slug": "spring-projects/spring-petclinic",
+    "category": "conceptual",
+    "question": "How are PetType strings converted to PetType entities for Spring MVC forms?",
+    "expected_answer": "PetTypeFormatter implements Formatter<PetType> using PetTypeRepository.findPetTypes() in parse() and print().",
+    "ground_truth_files": [
+      "src/main/java/org/springframework/samples/petclinic/owner/PetTypeFormatter.java",
+      "src/main/java/org/springframework/samples/petclinic/owner/PetTypeRepository.java"
+    ],
+    "ground_truth_ranges": [
+      {
+        "file": "src/main/java/org/springframework/samples/petclinic/owner/PetTypeFormatter.java",
+        "start_line": 36,
+        "end_line": 62
+      }
+    ],
+    "ground_truth_symbols": ["PetTypeFormatter", "parse", "print"],
+    "expected_evidence_state": "VERIFIED"
+  },
+  {
+    "repo_slug": "spring-projects/spring-petclinic",
+    "category": "identifier",
+    "question": "Where is PetTypeRepository.findPetTypes query defined?",
+    "expected_answer": "PetTypeRepository declares findPetTypes with a JPQL @Query ordered by ptype.name.",
+    "ground_truth_files": [
+      "src/main/java/org/springframework/samples/petclinic/owner/PetTypeRepository.java"
+    ],
+    "ground_truth_ranges": [
+      {
+        "file": "src/main/java/org/springframework/samples/petclinic/owner/PetTypeRepository.java",
+        "start_line": 30,
+        "end_line": 39
+      }
+    ],
+    "ground_truth_symbols": ["PetTypeRepository", "findPetTypes"],
+    "expected_evidence_state": "VERIFIED"
+  },
+  {
+    "repo_slug": "spring-projects/spring-petclinic",
+    "category": "conceptual",
+    "question": "How are veterinary visits recorded for a specific owner and pet?",
+    "expected_answer": "VisitController loads the owner and pet via loadPetWithVisit and handles POST /owners/{ownerId}/pets/{petId}/visits/new in processNewVisitForm.",
+    "ground_truth_files": [
+      "src/main/java/org/springframework/samples/petclinic/owner/VisitController.java"
+    ],
+    "ground_truth_ranges": [
+      {
+        "file": "src/main/java/org/springframework/samples/petclinic/owner/VisitController.java",
+        "start_line": 63,
+        "end_line": 112
+      }
+    ],
+    "ground_truth_symbols": ["VisitController", "loadPetWithVisit", "processNewVisitForm"],
+    "expected_evidence_state": "VERIFIED"
+  },
+  {
+    "repo_slug": "spring-projects/spring-petclinic",
+    "category": "identifier",
+    "question": "How does Owner.addVisit associate a Visit with a Pet?",
+    "expected_answer": "Owner.addVisit looks up the pet and delegates to pet.addVisit(visit).",
+    "ground_truth_files": [
+      "src/main/java/org/springframework/samples/petclinic/owner/Owner.java"
+    ],
+    "ground_truth_ranges": [
+      {
+        "file": "src/main/java/org/springframework/samples/petclinic/owner/Owner.java",
+        "start_line": 176,
+        "end_line": 186
+      }
+    ],
+    "ground_truth_symbols": ["Owner", "addVisit"],
+    "expected_evidence_state": "VERIFIED"
+  },
+  {
+    "repo_slug": "spring-projects/spring-petclinic",
+    "category": "conceptual",
+    "question": "Which JPA entity models a visit date and description?",
+    "expected_answer": "Visit is an @Entity mapped to the visits table storing date and description.",
+    "ground_truth_files": [
+      "src/main/java/org/springframework/samples/petclinic/owner/Visit.java"
+    ],
+    "ground_truth_ranges": [
+      {
+        "file": "src/main/java/org/springframework/samples/petclinic/owner/Visit.java",
+        "start_line": 35,
+        "end_line": 70
+      }
+    ],
+    "ground_truth_symbols": ["Visit", "getDate", "getDescription"],
+    "expected_evidence_state": "VERIFIED"
+  },
+  {
+    "repo_slug": "spring-projects/spring-petclinic",
+    "category": "conceptual",
+    "question": "How are veterinarians listed in both HTML and JSON/XML responses?",
+    "expected_answer": "VetController exposes showVetList at /vets.html and showResourcesVetList at /vets with @ResponseBody.",
+    "ground_truth_files": [
+      "src/main/java/org/springframework/samples/petclinic/vet/VetController.java"
+    ],
+    "ground_truth_ranges": [
+      {
+        "file": "src/main/java/org/springframework/samples/petclinic/vet/VetController.java",
+        "start_line": 45,
+        "end_line": 79
+      }
+    ],
+    "ground_truth_symbols": ["VetController", "showVetList", "showResourcesVetList"],
+    "expected_evidence_state": "VERIFIED"
+  },
+  {
+    "repo_slug": "spring-projects/spring-petclinic",
+    "category": "identifier",
+    "question": "Where is the @Cacheable(\"vets\") annotation configured on VetRepository?",
+    "expected_answer": "VetRepository annotates findAll methods with @Transactional(readOnly = true) and @Cacheable(\"vets\").",
+    "ground_truth_files": [
+      "src/main/java/org/springframework/samples/petclinic/vet/VetRepository.java"
+    ],
+    "ground_truth_ranges": [
+      {
+        "file": "src/main/java/org/springframework/samples/petclinic/vet/VetRepository.java",
+        "start_line": 44,
+        "end_line": 56
+      }
+    ],
+    "ground_truth_symbols": ["VetRepository", "findAll"],
+    "expected_evidence_state": "VERIFIED"
+  },
+  {
+    "repo_slug": "spring-projects/spring-petclinic",
+    "category": "identifier",
+    "question": "How does CacheConfiguration customize the vets JCache region?",
+    "expected_answer": "CacheConfiguration enables caching (@EnableCaching) and defines petclinicCacheConfigurationCustomizer for the vets cache.",
+    "ground_truth_files": [
+      "src/main/java/org/springframework/samples/petclinic/system/CacheConfiguration.java"
+    ],
+    "ground_truth_ranges": [
+      {
+        "file": "src/main/java/org/springframework/samples/petclinic/system/CacheConfiguration.java",
+        "start_line": 31,
+        "end_line": 53
+      }
+    ],
+    "ground_truth_symbols": ["CacheConfiguration", "petclinicCacheConfigurationCustomizer"],
+    "expected_evidence_state": "VERIFIED"
+  },
+  {
+    "repo_slug": "spring-projects/spring-petclinic",
+    "category": "conceptual",
+    "question": "How is internationalization and locale switching configured in Spring MVC?",
+    "expected_answer": "WebConfiguration defines localeResolver and registers LocaleChangeInterceptor in addInterceptors.",
+    "ground_truth_files": [
+      "src/main/java/org/springframework/samples/petclinic/system/WebConfiguration.java"
+    ],
+    "ground_truth_ranges": [
+      {
+        "file": "src/main/java/org/springframework/samples/petclinic/system/WebConfiguration.java",
+        "start_line": 39,
+        "end_line": 65
+      }
+    ],
+    "ground_truth_symbols": ["WebConfiguration", "localeResolver", "addInterceptors"],
+    "expected_evidence_state": "VERIFIED"
+  },
+  {
+    "repo_slug": "spring-projects/spring-petclinic",
+    "category": "identifier",
+    "question": "Where is the /oups exception test endpoint defined?",
+    "expected_answer": "CrashController maps @GetMapping(\"/oups\") to triggerException() which throws a RuntimeException.",
+    "ground_truth_files": [
+      "src/main/java/org/springframework/samples/petclinic/system/CrashController.java"
+    ],
+    "ground_truth_ranges": [
+      {
+        "file": "src/main/java/org/springframework/samples/petclinic/system/CrashController.java",
+        "start_line": 28,
+        "end_line": 37
+      }
+    ],
+    "ground_truth_symbols": ["CrashController", "triggerException"],
+    "expected_evidence_state": "VERIFIED"
+  },
+  {
+    "repo_slug": "spring-projects/spring-petclinic",
+    "category": "identifier",
+    "question": "Which controller serves the root welcome page?",
+    "expected_answer": "WelcomeController maps @GetMapping(\"/\") to welcome() returning the welcome template.",
+    "ground_truth_files": [
+      "src/main/java/org/springframework/samples/petclinic/system/WelcomeController.java"
+    ],
+    "ground_truth_ranges": [
+      {
+        "file": "src/main/java/org/springframework/samples/petclinic/system/WelcomeController.java",
+        "start_line": 22,
+        "end_line": 30
+      }
+    ],
+    "ground_truth_symbols": ["WelcomeController", "welcome"],
+    "expected_evidence_state": "VERIFIED"
+  },
+  {
+    "repo_slug": "spring-projects/spring-petclinic",
+    "category": "conceptual",
+    "question": "Which base class provides the primary key id and isNew check for JPA entities?",
+    "expected_answer": "BaseEntity is a @MappedSuperclass providing getId(), setId(), and isNew().",
+    "ground_truth_files": [
+      "src/main/java/org/springframework/samples/petclinic/model/BaseEntity.java"
+    ],
+    "ground_truth_ranges": [
+      {
+        "file": "src/main/java/org/springframework/samples/petclinic/model/BaseEntity.java",
+        "start_line": 32,
+        "end_line": 51
+      }
+    ],
+    "ground_truth_symbols": ["BaseEntity", "isNew"],
+    "expected_evidence_state": "VERIFIED"
+  },
+  {
+    "repo_slug": "spring-projects/spring-petclinic",
+    "category": "identifier",
+    "question": "Where are Vet specialties stored and counted on the Vet entity?",
+    "expected_answer": "Vet maps specialties with @ManyToMany and defines getSpecialties, getNrOfSpecialties, and addSpecialty.",
+    "ground_truth_files": [
+      "src/main/java/org/springframework/samples/petclinic/vet/Vet.java"
+    ],
+    "ground_truth_ranges": [
+      {
+        "file": "src/main/java/org/springframework/samples/petclinic/vet/Vet.java",
+        "start_line": 43,
+        "end_line": 74
+      }
+    ],
+    "ground_truth_symbols": ["Vet", "getSpecialties", "getNrOfSpecialties", "addSpecialty"],
+    "expected_evidence_state": "VERIFIED"
+  },
+  {
+    "repo_slug": "spring-projects/spring-petclinic",
+    "category": "identifier",
+    "question": "Where is Vets @XmlRootElement wrapper defined?",
+    "expected_answer": "Vets provides an @XmlRootElement wrapper with getVetList() for XML serialization.",
+    "ground_truth_files": [
+      "src/main/java/org/springframework/samples/petclinic/vet/Vets.java"
+    ],
+    "ground_truth_ranges": [
+      {
+        "file": "src/main/java/org/springframework/samples/petclinic/vet/Vets.java",
+        "start_line": 30,
+        "end_line": 43
+      }
+    ],
+    "ground_truth_symbols": ["Vets", "getVetList"],
+    "expected_evidence_state": "VERIFIED"
+  },
+  {
+    "repo_slug": "spring-projects/spring-petclinic",
+    "category": "conceptual",
+    "question": "How are GraalVM native image runtime hints registered for PetClinic?",
+    "expected_answer": "PetClinicRuntimeHints implements RuntimeHintsRegistrar and registers resource and serialization hints in registerHints().",
+    "ground_truth_files": [
+      "src/main/java/org/springframework/samples/petclinic/PetClinicRuntimeHints.java"
+    ],
+    "ground_truth_ranges": [
+      {
+        "file": "src/main/java/org/springframework/samples/petclinic/PetClinicRuntimeHints.java",
+        "start_line": 33,
+        "end_line": 55
+      }
+    ],
+    "ground_truth_symbols": ["PetClinicRuntimeHints", "registerHints"],
+    "expected_evidence_state": "VERIFIED"
+  },
+  {
+    "repo_slug": "spring-projects/spring-petclinic",
+    "category": "conceptual",
+    "question": "Where are firstName and lastName properties defined for Person entities?",
+    "expected_answer": "Person is a @MappedSuperclass defining firstName and lastName fields with getters and setters.",
+    "ground_truth_files": [
+      "src/main/java/org/springframework/samples/petclinic/model/Person.java"
+    ],
+    "ground_truth_ranges": [
+      {
+        "file": "src/main/java/org/springframework/samples/petclinic/model/Person.java",
+        "start_line": 28,
+        "end_line": 57
+      }
+    ],
+    "ground_truth_symbols": ["Person", "getFirstName", "getLastName"],
+    "expected_evidence_state": "VERIFIED"
+  }
+]

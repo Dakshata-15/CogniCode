@@ -208,7 +208,10 @@ class CodeChunk(Base):
     """AST-aware semantic code unit used for hybrid BM25 + vector retrieval."""
 
     __tablename__ = "code_chunks"
-    __table_args__ = (Index("idx_code_chunks_version_path", "version_id", "file_path"),)
+    __table_args__ = (
+        Index("idx_code_chunks_version_path", "version_id", "file_path"),
+        Index("idx_code_chunks_content_hash", "content_hash"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     version_id: Mapped[uuid.UUID] = mapped_column(
@@ -228,6 +231,7 @@ class CodeChunk(Base):
     start_line: Mapped[int] = mapped_column(Integer, nullable=False)
     end_line: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     token_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     metadata_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
 

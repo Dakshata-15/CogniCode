@@ -35,7 +35,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/impact", label: "Impact Analysis", icon: Zap, phase: "P5" },
   { to: "/activity", label: "Repository Activity", icon: Activity, phase: "P6" },
   { to: "/contributions", label: "Contribution Assistant", icon: GitPullRequest, phase: "P7" },
-  { to: "/benchmarks", label: "Benchmark & Evaluation", icon: BarChart3, phase: "P3" },
+  { to: "/benchmarks", label: "Benchmark & Evaluation", icon: BarChart3 },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 
@@ -104,7 +104,7 @@ export function MainLayout() {
         </nav>
 
         <div className="border-t border-border-subtle p-4 text-xs text-ink-muted space-y-1">
-          <div className="font-medium text-ink-secondary">Phase 2 · Ingestion & AST</div>
+          <div className="font-medium text-ink-secondary">Phase 3 · Hybrid Retrieval</div>
           <div>Understand Code. Connect Logic.</div>
         </div>
       </aside>
