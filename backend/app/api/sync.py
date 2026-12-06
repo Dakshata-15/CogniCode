@@ -106,11 +106,6 @@ async def get_repository_activity(
         (e.completed_at or e.created_at for e in events if e.status == SyncStatus.COMPLETED),
         None,
     )
-    if last_successful_at is None:
-        for v in repo.versions:
-            if v.id == repo.active_version_id and v.indexed_at is not None:
-                last_successful_at = v.indexed_at
-                break
 
     has_pending = bool(
         repo.remote_head_sha and indexed_sha and repo.remote_head_sha != indexed_sha
