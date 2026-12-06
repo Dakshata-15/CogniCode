@@ -1,8 +1,9 @@
 """Benchmark runner comparing BM25, Vector, and Hybrid RRF retrieval against PostgreSQL."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 from pathlib import Path
+import re
 import time
 import uuid
 
@@ -10,7 +11,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
-from app.embeddings.openai_embedder import EmbeddingConfigError, EmbeddingGenerationError
+from app.embeddings.base import (
+    EmbeddingConfigError,
+    EmbeddingGenerationError,
+    redact_secret_text,
+)
 from app.evaluation.metrics import (
     compute_recall_at_k,
     compute_reciprocal_rank,
@@ -28,12 +33,24 @@ from app.retrieval.vector_retriever import (
 )
 
 DEFAULT_QUESTIONS_PATH = Path(__file__).resolve().parents[3] / "benchmark" / "questions.json"
+_RETRY_HINT_RE = re.compile(r"retry in\s+([0-9]+h[0-9]+m|[0-9]+m|[0-9]+(?:\.[0-9]+)?s)", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
 class SkippedBenchmarkMode:
     mode: RetrievalMode
     reason: str
+    status: str = "SKIPPED"
+    retry_hint: str | None = None
+
+
+@dataclass(slots=True)
+class ModeEvaluationSummary:
+    mode: RetrievalMode
+    status: str  # "COMPLETED" | "SKIPPED_QUOTA" | "DEGRADED" | "FAILED"
+    reason: str | None = None
+    retry_hint: str | None = None
+    result_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +60,57 @@ class BenchmarkRunOutcome:
     questions_evaluated: int
     results: list[BenchmarkResult]
     skipped_modes: list[SkippedBenchmarkMode]
+    status: str = "COMPLETED"
+    mode_reports: list[ModeEvaluationSummary] = field(default_factory=list)
+
+
+def _sanitize_benchmark_error(message: str, cfg: Settings) -> str:
+    cleaned = redact_secret_text(message, cfg.openai_api_key)
+    cleaned = redact_secret_text(cleaned, cfg.gemini_api_key)
+    return cleaned
+
+
+def _extract_retry_hint(message: str) -> str | None:
+    match = _RETRY_HINT_RE.search(message)
+    if match:
+        return f"Retry after daily quota resets (~{match.group(1)})."
+    if "per day" in message.lower() or "daily quota" in message.lower():
+        return "Retry after the provider daily quota resets."
+    return None
+
+
+def _classify_vector_failure(
+    exc: Exception,
+    mode: RetrievalMode,
+    cfg: Settings,
+) -> tuple[str, str, str | None]:
+    """Return (status, concise_reason, retry_hint) for vector/hybrid evaluation errors."""
+    sanitized = _sanitize_benchmark_error(str(exc), cfg)
+    lower = sanitized.lower()
+
+    is_daily_quota = (
+        "daily quota" in lower
+        or "per day" in lower
+        or ("429" in lower and ("quota" in lower or "resource_exhausted" in lower))
+    )
+    if is_daily_quota:
+        retry_hint = _extract_retry_hint(sanitized)
+        if mode == RetrievalMode.HYBRID_RRF:
+            return (
+                "DEGRADED",
+                "Query embeddings are temporarily unavailable because the daily embedding quota has been exhausted. BM25 fallback is not recorded as Hybrid RRF.",
+                retry_hint,
+            )
+        return (
+            "SKIPPED_QUOTA",
+            "Query embeddings are temporarily unavailable because the daily embedding quota has been exhausted.",
+            retry_hint,
+        )
+
+    if isinstance(exc, (VectorUnavailableError, EmbeddingConfigError)):
+        return ("DEGRADED", sanitized[:320], None)
+
+    return ("FAILED", sanitized[:320], None)
 
 
 async def seed_questions_from_file(
@@ -104,39 +172,65 @@ async def run_retrieval_benchmark(
     rrf_k: int = 60,
     settings: Settings | None = None,
 ) -> BenchmarkRunOutcome:
-    """Run measured retrieval evaluation across requested modes and persist BenchmarkResult rows."""
+    """Run measured retrieval evaluation across requested modes and persist only complete BenchmarkResult rows."""
     cfg = settings or get_settings()
     results: list[BenchmarkResult] = []
     skipped: list[SkippedBenchmarkMode] = []
+    mode_reports: list[ModeEvaluationSummary] = []
+    result_by_mode: dict[RetrievalMode, BenchmarkResult] = {}
 
     embedded_count = await count_version_embeddings(version.id, db)
+    # Short-circuit repeated embedding API calls once quota/config failure is confirmed in this run
+    cached_vector_abort: tuple[str, str, str | None] | None = None
 
     for mode in modes:
         if mode in {RetrievalMode.VECTOR, RetrievalMode.HYBRID_RRF, RetrievalMode.HYBRID_RERANK}:
             if not cfg.embedding_configured:
-                skipped.append(
-                    SkippedBenchmarkMode(
-                        mode=mode,
-                        reason="Embedding provider API key is not configured; skipping live vector evaluation instead of fabricating scores.",
-                    )
-                )
+                reason = "Embedding provider API key is not configured; skipping live vector evaluation instead of fabricating scores."
+                status_label = "DEGRADED"
+                skipped.append(SkippedBenchmarkMode(mode=mode, reason=reason, status=status_label))
+                mode_reports.append(ModeEvaluationSummary(mode=mode, status=status_label, reason=reason))
                 continue
             if embedded_count == 0:
+                reason = "Snapshot has 0 embeddings in pgvector; generate embeddings before running vector/hybrid benchmark."
+                status_label = "DEGRADED"
+                skipped.append(SkippedBenchmarkMode(mode=mode, reason=reason, status=status_label))
+                mode_reports.append(ModeEvaluationSummary(mode=mode, status=status_label, reason=reason))
+                continue
+            if cached_vector_abort is not None and mode != RetrievalMode.HYBRID_RERANK:
+                abort_status, abort_reason, abort_hint = cached_vector_abort
+                effective_status = (
+                    "DEGRADED"
+                    if mode == RetrievalMode.HYBRID_RRF and abort_status == "SKIPPED_QUOTA"
+                    else abort_status
+                )
+                effective_reason = (
+                    "Query embeddings are unavailable due to daily quota exhaustion; BM25 fallback results are not recorded as Hybrid RRF."
+                    if mode == RetrievalMode.HYBRID_RRF and abort_status == "SKIPPED_QUOTA"
+                    else abort_reason
+                )
                 skipped.append(
                     SkippedBenchmarkMode(
                         mode=mode,
-                        reason="Snapshot has 0 embeddings in pgvector; generate embeddings before running vector/hybrid benchmark.",
+                        reason=effective_reason,
+                        status=effective_status,
+                        retry_hint=abort_hint,
+                    )
+                )
+                mode_reports.append(
+                    ModeEvaluationSummary(
+                        mode=mode,
+                        status=effective_status,
+                        reason=effective_reason,
+                        retry_hint=abort_hint,
                     )
                 )
                 continue
 
         if mode == RetrievalMode.HYBRID_RERANK:
-            skipped.append(
-                SkippedBenchmarkMode(
-                    mode=mode,
-                    reason="Cross-encoder reranking is optional and disabled in Phase 3 baseline.",
-                )
-            )
+            reason = "Cross-encoder reranking is optional and disabled in baseline configuration."
+            skipped.append(SkippedBenchmarkMode(mode=mode, reason=reason, status="DEGRADED"))
+            mode_reports.append(ModeEvaluationSummary(mode=mode, status="DEGRADED", reason=reason))
             continue
 
         recalls: list[float] = []
@@ -144,7 +238,7 @@ async def run_retrieval_benchmark(
         rrs: list[float] = []
         latencies: list[float] = []
         per_question: list[dict] = []
-        aborted_reason: str | None = None
+        abort_tuple: tuple[str, str, str | None] | None = None
 
         for q in questions:
             t0 = time.perf_counter()
@@ -179,7 +273,16 @@ async def run_retrieval_benchmark(
                     )
                     hits = outcome.results
             except (VectorUnavailableError, EmbeddingConfigError, EmbeddingGenerationError) as exc:
-                aborted_reason = str(exc)
+                abort_tuple = _classify_vector_failure(exc, mode, cfg)
+                if abort_tuple[0] in {"SKIPPED_QUOTA", "DEGRADED"}:
+                    cached_vector_abort = (
+                        "SKIPPED_QUOTA" if abort_tuple[0] == "SKIPPED_QUOTA" or "quota" in abort_tuple[1].lower() else abort_tuple[0],
+                        abort_tuple[1],
+                        abort_tuple[2],
+                    )
+                break
+            except Exception as exc:  # noqa: BLE001
+                abort_tuple = ("FAILED", _sanitize_benchmark_error(str(exc), cfg)[:320] or type(exc).__name__, None)
                 break
 
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
@@ -207,8 +310,25 @@ async def run_retrieval_benchmark(
                 }
             )
 
-        if aborted_reason is not None:
-            skipped.append(SkippedBenchmarkMode(mode=mode, reason=aborted_reason))
+        if abort_tuple is not None:
+            abort_status, abort_reason, abort_hint = abort_tuple
+            # Never record incomplete or fallback evaluations as valid BenchmarkResult rows
+            skipped.append(
+                SkippedBenchmarkMode(
+                    mode=mode,
+                    reason=abort_reason,
+                    status=abort_status,
+                    retry_hint=abort_hint,
+                )
+            )
+            mode_reports.append(
+                ModeEvaluationSummary(
+                    mode=mode,
+                    status=abort_status,
+                    reason=abort_reason,
+                    retry_hint=abort_hint,
+                )
+            )
             continue
 
         avg_recall = round(sum(recalls) / len(recalls), 4) if recalls else 0.0
@@ -228,8 +348,8 @@ async def run_retrieval_benchmark(
                 "rrf_k": rrf_k,
                 "questions_count": len(per_question),
                 "recall_at_10": avg_recall_10,
-                "embedding_provider": cfg.resolved_embedding_provider,
-                "embedding_model": cfg.resolved_embedding_model,
+                "embedding_provider": cfg.resolved_embedding_provider if mode != RetrievalMode.BM25 else "bm25",
+                "embedding_model": cfg.resolved_embedding_model if mode != RetrievalMode.BM25 else "rank-bm25",
             },
             recall_at_5=avg_recall,
             mrr=avg_mrr,
@@ -241,11 +361,23 @@ async def run_retrieval_benchmark(
         )
         db.add(row)
         results.append(row)
+        result_by_mode[mode] = row
+        mode_reports.append(ModeEvaluationSummary(mode=mode, status="COMPLETED"))
 
     if results:
         await db.commit()
         for row in results:
             await db.refresh(row)
+        for rep in mode_reports:
+            if rep.status == "COMPLETED" and rep.mode in result_by_mode:
+                rep.result_id = result_by_mode[rep.mode].id
+
+    if not results and mode_reports:
+        overall_status = "FAILED"
+    elif skipped:
+        overall_status = "DEGRADED"
+    else:
+        overall_status = "COMPLETED"
 
     return BenchmarkRunOutcome(
         repository_id=repository.id,
@@ -253,4 +385,6 @@ async def run_retrieval_benchmark(
         questions_evaluated=len(questions),
         results=results,
         skipped_modes=skipped,
+        status=overall_status,
+        mode_reports=mode_reports,
     )

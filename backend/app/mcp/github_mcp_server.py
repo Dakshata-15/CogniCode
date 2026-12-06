@@ -137,7 +137,7 @@ def build_github_mcp_server(
     )
     async def get_issue(owner: str, repo: str, issue_number: int) -> dict[str, Any]:
         if issue_number < 1:
-            raise ValueError("issue_number must be a positive integer.")
+            raise ToolError("issue_number must be a positive integer.")
         data = await _gh_request(
             "GET",
             f"https://api.github.com/repos/{owner}/{repo}/issues/{issue_number}",
@@ -146,8 +146,8 @@ def build_github_mcp_server(
         )
         assert isinstance(data, dict)
         if "pull_request" in data:
-            raise ValueError(
-                f"#{issue_number} in {owner}/{repo} is a Pull Request, not an Issue."
+            raise ToolError(
+                f"#{issue_number} in {owner}/{repo} is a Pull Request, not an Issue. Please provide an Issue number or Issue URL."
             )
         user_obj = data.get("user") if isinstance(data.get("user"), dict) else {}
         labels = [
@@ -174,7 +174,7 @@ def build_github_mcp_server(
     )
     async def get_issue_comments(owner: str, repo: str, issue_number: int) -> dict[str, Any]:
         if issue_number < 1:
-            raise ValueError("issue_number must be a positive integer.")
+            raise ToolError("issue_number must be a positive integer.")
         data = await _gh_request(
             "GET",
             f"https://api.github.com/repos/{owner}/{repo}/issues/{issue_number}/comments?per_page=30",

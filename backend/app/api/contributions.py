@@ -215,7 +215,13 @@ async def analyze_issue_endpoint(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     except MCPExecutionError as exc:
         msg = str(exc)
-        code = status.HTTP_404_NOT_FOUND if "not found" in msg.lower() else status.HTTP_502_BAD_GATEWAY
+        lower = msg.lower()
+        if "not found" in lower:
+            code = status.HTTP_404_NOT_FOUND
+        elif "is a pull request, not an issue" in lower:
+            code = status.HTTP_422_UNPROCESSABLE_CONTENT
+        else:
+            code = status.HTTP_502_BAD_GATEWAY
         raise HTTPException(status_code=code, detail=msg) from exc
 
     analysis = await analyze_github_issue(

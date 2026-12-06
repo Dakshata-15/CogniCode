@@ -104,7 +104,7 @@ export function MainLayout() {
         </nav>
 
         <div className="border-t border-border-subtle p-4 text-xs text-ink-muted space-y-1">
-          <div className="font-medium text-ink-secondary">Phase 7 · Contribution Assistant</div>
+          <div className="font-medium text-ink-secondary">Repository Intelligence</div>
           <div>Understand Code. Connect Logic.</div>
         </div>
       </aside>

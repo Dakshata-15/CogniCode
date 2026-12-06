@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { BarChart3, CheckCircle2, Database, Play, SkipForward } from "lucide-react";
+import { AlertTriangle, BarChart3, CheckCircle2, Database, Play, SkipForward, XCircle } from "lucide-react";
 import { apiClient } from "../services/api";
 import type {
+  BenchmarkEvaluationStatus,
   BenchmarkQuestion,
   BenchmarkResult,
   BenchmarkRunSummaryResponse,
+  ModeEvaluationReport,
   Repository,
   RetrievalMode,
 } from "../types/api";
@@ -14,6 +16,19 @@ const ALL_MODES: { id: RetrievalMode; label: string }[] = [
   { id: "VECTOR", label: "Vector (pgvector)" },
   { id: "HYBRID_RRF", label: "Hybrid RRF" },
 ];
+
+function getModeBadgeStyle(status: BenchmarkEvaluationStatus): string {
+  switch (status) {
+    case "COMPLETED":
+      return "border-emerald-500/30 bg-emerald-500/10 text-emerald-300";
+    case "SKIPPED_QUOTA":
+    case "DEGRADED":
+    case "SKIPPED":
+      return "border-amber-500/30 bg-amber-500/10 text-amber-300";
+    case "FAILED":
+      return "border-rose-500/30 bg-rose-500/10 text-rose-300";
+  }
+}
 
 export function BenchmarksPage() {
   const [repos, setRepos] = useState<Repository[]>([]);
@@ -200,16 +215,56 @@ export function BenchmarksPage() {
           </div>
         </div>
 
-        {lastRun && lastRun.skipped_modes.length > 0 && (
-          <div className="space-y-1.5 pt-1">
-            {lastRun.skipped_modes.map((s) => (
+        {lastRun && (
+          <div className="space-y-2 pt-1">
+            {(lastRun.mode_reports && lastRun.mode_reports.length > 0
+              ? lastRun.mode_reports
+              : [
+                  ...lastRun.results.map(
+                    (r): ModeEvaluationReport => ({
+                      mode: r.retrieval_mode,
+                      status: "COMPLETED",
+                      reason: null,
+                      retry_hint: null,
+                      result_id: r.id,
+                    })
+                  ),
+                  ...lastRun.skipped_modes.map(
+                    (s): ModeEvaluationReport => ({
+                      mode: s.mode,
+                      status: s.status ?? "SKIPPED",
+                      reason: s.reason,
+                      retry_hint: s.retry_hint ?? null,
+                      result_id: null,
+                    })
+                  ),
+                ]
+            ).map((rep) => (
               <div
-                key={s.mode}
-                className="flex items-start gap-2 rounded border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300"
+                key={rep.mode}
+                className={`flex items-start gap-2 rounded border px-3 py-2 text-xs ${getModeBadgeStyle(rep.status)}`}
               >
-                <SkipForward className="h-4 w-4 shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-mono font-semibold">{s.mode}</span> skipped: {s.reason}
+                {rep.status === "COMPLETED" ? (
+                  <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+                ) : rep.status === "FAILED" ? (
+                  <XCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                ) : rep.status === "DEGRADED" ? (
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                ) : (
+                  <SkipForward className="h-4 w-4 shrink-0 mt-0.5" />
+                )}
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-semibold">{rep.mode}</span>
+                    <span className="rounded border border-current/30 px-1.5 py-0.5 text-[10px] font-mono uppercase">
+                      {rep.status}
+                    </span>
+                  </div>
+                  {rep.reason && <div>{rep.reason}</div>}
+                  {rep.status === "COMPLETED" && !rep.reason && (
+                    <div>Evaluated {lastRun.questions_evaluated} questions and saved verified metrics.</div>
+                  )}
+                  {rep.retry_hint && <div className="text-[11px] opacity-90">{rep.retry_hint}</div>}
                 </div>
               </div>
             ))}
@@ -253,6 +308,14 @@ export function BenchmarksPage() {
                           {(res.recall_at_5 * 100).toFixed(1)}%
                         </span>
                       </div>
+                      {typeof res.config_json.recall_at_10 === "number" && (
+                        <div>
+                          <span className="text-ink-muted">Recall@10: </span>
+                          <span className="text-accent-emerald font-semibold">
+                            {(Number(res.config_json.recall_at_10) * 100).toFixed(1)}%
+                          </span>
+                        </div>
+                      )}
                       <div>
                         <span className="text-ink-muted">MRR: </span>
                         <span className="text-accent-cyan font-semibold">{res.mrr.toFixed(4)}</span>

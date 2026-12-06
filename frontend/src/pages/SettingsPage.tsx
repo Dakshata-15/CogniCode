@@ -4,6 +4,18 @@ import { apiClient } from "../services/api";
 import type { PublicSettings } from "../types/api";
 import { useTheme } from "../hooks/useTheme";
 
+function formatProviderLabel(rawProvider: string | undefined, modelName: string): string {
+  const provider = (rawProvider ?? "").trim().toLowerCase();
+  const model = modelName.trim().toLowerCase();
+  if (provider === "gemini" || model.startsWith("gemini")) {
+    return "Gemini";
+  }
+  if (provider === "openai" || provider === "openai-compatible") {
+    return "OpenAI";
+  }
+  return rawProvider ? rawProvider : "Unknown";
+}
+
 export function SettingsPage() {
   const { theme, setTheme } = useTheme();
   const [settings, setSettings] = useState<PublicSettings | null>(null);
@@ -17,6 +29,22 @@ export function SettingsPage() {
         setError(err instanceof Error ? err.message : "Failed to load backend settings.")
       );
   }, []);
+
+  const chatProvider = settings
+    ? formatProviderLabel(settings.llm_provider, settings.openai_chat_model)
+    : "";
+  const embeddingProvider = settings
+    ? formatProviderLabel(
+        settings.embedding_provider ?? settings.llm_provider,
+        settings.embedding_model ?? settings.openai_embedding_model
+      )
+    : "";
+  const activeEmbeddingModel = settings
+    ? settings.embedding_model || settings.openai_embedding_model
+    : "";
+  const embeddingReady = settings
+    ? Boolean(settings.embedding_configured ?? settings.openai_configured)
+    : false;
 
   return (
     <div className="space-y-6">
@@ -69,16 +97,26 @@ export function SettingsPage() {
               </div>
             </div>
             <div className="rounded-md border border-border-subtle bg-surface-0 p-3">
-              <div className="text-ink-muted">Models & Vector Dimensions</div>
-              <div className="mt-1 font-mono">
-                {settings.openai_chat_model} · {settings.openai_embedding_model} (
-                {settings.embedding_dimensions}d)
+              <div className="text-ink-muted">Active Providers & Models</div>
+              <div className="mt-1 space-y-0.5 font-mono">
+                <div>
+                  Chat: {chatProvider} · {settings.openai_chat_model}
+                </div>
+                <div>
+                  Embeddings: {embeddingProvider} · {activeEmbeddingModel} (
+                  {settings.embedding_dimensions}d)
+                </div>
               </div>
             </div>
             <div className="rounded-md border border-border-subtle bg-surface-0 p-3">
               <div className="text-ink-muted">Credential Readiness</div>
               <div className="mt-1 space-y-0.5 font-mono">
-                <div>OpenAI Key: {settings.openai_configured ? "Configured" : "Not configured"}</div>
+                <div>
+                  Chat ({chatProvider}): {settings.llm_configured ? "Configured" : "Not configured"}
+                </div>
+                <div>
+                  Embeddings ({embeddingProvider}): {embeddingReady ? "Configured" : "Not configured"}
+                </div>
                 <div>GitHub PAT: {settings.github_token_configured ? "Configured" : "Not configured"}</div>
                 <div>Webhook Secret: {settings.webhook_secret_configured ? "Configured" : "Not configured"}</div>
               </div>

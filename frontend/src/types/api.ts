@@ -49,11 +49,14 @@ export interface PublicSettings {
   max_repo_size_mb: number;
   allowed_github_hosts: string[];
   llm_provider: string;
+  embedding_provider?: string;
+  embedding_model?: string;
   openai_embedding_model: string;
   openai_chat_model: string;
   embedding_dimensions: number;
   enable_reranker: boolean;
   openai_configured: boolean;
+  embedding_configured?: boolean;
   llm_configured: boolean;
   github_token_configured: boolean;
   webhook_secret_configured: boolean;
@@ -260,12 +263,34 @@ export interface BenchmarkResult {
   created_at: string;
 }
 
+export type BenchmarkEvaluationStatus =
+  | "COMPLETED"
+  | "SKIPPED_QUOTA"
+  | "DEGRADED"
+  | "FAILED"
+  | "SKIPPED";
+
+export interface ModeEvaluationReport {
+  mode: RetrievalMode;
+  status: BenchmarkEvaluationStatus;
+  reason: string | null;
+  retry_hint: string | null;
+  result_id: string | null;
+}
+
 export interface BenchmarkRunSummaryResponse {
   repository_id: string;
   version_id: string;
   questions_evaluated: number;
+  status?: BenchmarkEvaluationStatus;
   results: BenchmarkResult[];
-  skipped_modes: { mode: RetrievalMode; reason: string }[];
+  skipped_modes: {
+    mode: RetrievalMode;
+    reason: string;
+    status?: BenchmarkEvaluationStatus;
+    retry_hint?: string | null;
+  }[];
+  mode_reports?: ModeEvaluationReport[];
 }
 
 export type EvidenceStatus =

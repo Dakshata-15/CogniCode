@@ -75,11 +75,23 @@ class BenchmarkResultResponse(BaseModel):
 class SkippedModeReport(BaseModel):
     mode: RetrievalMode
     reason: str
+    status: str = "SKIPPED"
+    retry_hint: str | None = None
+
+
+class ModeEvaluationReport(BaseModel):
+    mode: RetrievalMode
+    status: str  # "COMPLETED" | "SKIPPED_QUOTA" | "DEGRADED" | "FAILED"
+    reason: str | None = None
+    retry_hint: str | None = None
+    result_id: uuid.UUID | None = None
 
 
 class BenchmarkRunSummaryResponse(BaseModel):
     repository_id: uuid.UUID
     version_id: uuid.UUID
     questions_evaluated: int
+    status: str = "COMPLETED"  # "COMPLETED" | "DEGRADED" | "FAILED"
     results: list[BenchmarkResultResponse]
     skipped_modes: list[SkippedModeReport] = Field(default_factory=list)
+    mode_reports: list[ModeEvaluationReport] = Field(default_factory=list)

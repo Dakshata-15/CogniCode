@@ -118,9 +118,26 @@ async def execute_benchmark(
         repository_id=outcome.repository_id,
         version_id=outcome.version_id,
         questions_evaluated=outcome.questions_evaluated,
+        status=outcome.status,
         results=[BenchmarkResultResponse.model_validate(r) for r in outcome.results],
         skipped_modes=[
-            SkippedModeReport(mode=s.mode, reason=s.reason) for s in outcome.skipped_modes
+            SkippedModeReport(
+                mode=s.mode,
+                reason=s.reason,
+                status=s.status,
+                retry_hint=s.retry_hint,
+            )
+            for s in outcome.skipped_modes
+        ],
+        mode_reports=[
+            {
+                "mode": m.mode,
+                "status": m.status,
+                "reason": m.reason,
+                "retry_hint": m.retry_hint,
+                "result_id": m.result_id,
+            }
+            for m in outcome.mode_reports
         ],
     )
 
