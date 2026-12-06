@@ -184,13 +184,34 @@ Additional Phase 8 verification metrics ([`benchmark/results/phase8-evaluation.j
 
 ## Screenshots
 
-No screenshot images are committed to the repository (`frontend/public/favicon.svg` is the only tracked image asset). The React UI provides the following implemented routes in [`frontend/src/pages/`](frontend/src/pages/):
+Captured directly from the live CogniCode UI running against indexed `spring-projects/spring-petclinic` (`119` files, `243` AST symbols, `531` chunks) in PostgreSQL 16 + `pgvector`:
 
-- **Dashboard (`/`)** & **Repositories (`/repositories`):** Workspace metrics, system readiness, and repository import/management.
-- **Repository Explorer (`/explorer`) & AI Code Chat (`/chat`):** File tree, syntax-highlighted code viewer, AST symbol search, and verified-citation RAG Q&A.
-- **Architecture Explorer (`/architecture`) & Impact Analysis (`/impact`):** Interactive Dagre/React Flow graph and reverse-BFS impact breakdown.
-- **Repository Activity (`/activity`):** Commit sync history, incremental diff stats, and webhook setup guide.
-- **Contribution Assistant (`/contributions`), Benchmarks (`/benchmarks`), & Settings (`/settings`):** Issue-to-PR workflow with human approvals, retrieval benchmarks with quota banners, and non-secret provider readiness status.
+### Dashboard Overview
+![CogniCode Dashboard](docs/screenshots/01-dashboard.png)
+
+### Repository Explorer & AST Inspector
+![Repository Explorer](docs/screenshots/02-repository-explorer.png)
+
+### AI Code Chat with Verified Citations
+![AI Code Chat with Verified Citations](docs/screenshots/03-ai-chat-verified-citations.png)
+
+### Architecture Explorer
+![Architecture Explorer](docs/screenshots/04-architecture-explorer.png)
+
+### Reverse-Dependency Impact Analysis
+![Impact Analysis](docs/screenshots/05-impact-analysis.png)
+
+### Repository Activity & Incremental Sync History
+![Repository Activity & Sync History](docs/screenshots/06-activity-sync-history.png)
+
+### GitHub Contribution Assistant (MCP)
+![GitHub Contribution Assistant](docs/screenshots/07-contribution-assistant.png)
+
+### Benchmark & Evaluation
+![Benchmark & Evaluation](docs/screenshots/08-benchmark-evaluation.png)
+
+### Settings & Provider Readiness
+![Settings & Provider Readiness](docs/screenshots/09-settings.png)
 
 ---
 
