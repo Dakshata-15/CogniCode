@@ -1209,3 +1209,96 @@ Caused by: org.postgresql.util.PSQLException: FATAL: password authentication fai
     assert fail_res["status"] == "TESTS_FAILED"
     assert fail_res["test_summary"]["failures"] == 1
     assert fail_res["failing_tests"][0]["kind"] == "failure"
+
+
+@pytest.mark.asyncio
+async def test_audit_rejected_patch_blocks_proposal_execution_and_missing_snapshot_422() -> None:
+    """Verify rejected patches block approved proposal execution (409) and unindexed investigate returns 422."""
+    health = await check_database_health()
+    if not health.connected:
+        pytest.skip("PostgreSQL not connected.")
+
+    suffix = uuid.uuid4().hex[:8]
+    created_repo_id: uuid.UUID | None = None
+    try:
+        async with AsyncSessionLocal() as db:
+            repo = Repository(
+                url=f"https://github.com/cognicode-verify/audit-guard-{suffix}",
+                owner="cognicode-verify",
+                name=f"audit-guard-{suffix}",
+                default_branch="main",
+            )
+            db.add(repo)
+            await db.flush()
+            created_repo_id = repo.id
+
+            contrib = ContributionSession(
+                repository_id=repo.id,
+                version_id=None,
+                issue_number=5,
+                issue_url=f"https://github.com/cognicode-verify/audit-guard-{suffix}/issues/5",
+                issue_title="Audit guard test",
+                patch_json={
+                    "branch_name": "cognicode/issue-5-fix",
+                    "commit_message": "fix: guard",
+                    "pr_title": "Fix #5",
+                    "pr_body": "Body",
+                    "files": [
+                        {
+                            "file_path": "app.py",
+                            "action": "modify",
+                            "proposed_content": "x = 1\n",
+                            "unified_diff": "+x = 1",
+                            "additions": 1,
+                            "deletions": 0,
+                        }
+                    ],
+                    "status": "PROPOSED",
+                },
+                status="PATCH_GENERATED",
+            )
+            db.add(contrib)
+            await db.flush()
+
+            proposals = await create_contribution_proposals(
+                repo=repo,
+                session=contrib,
+                actions=[ProposalActionType.CREATE_BRANCH],
+                draft_pr=True,
+                db=db,
+            )
+            await db.commit()
+            prop_id = proposals[0].id
+            contrib_id = contrib.id
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as api:
+            # Unindexed repository -> investigate returns 422 cleanly instead of 500
+            inv_unindexed = await api.post(
+                f"/api/v1/repositories/{created_repo_id}/contributions/{contrib_id}/investigate",
+                json={"top_k": 5},
+            )
+            assert inv_unindexed.status_code == 422
+
+            # Approve proposal, then reject the patch -> execution must be blocked with 409 Conflict
+            app_resp = await api.post(
+                f"/api/v1/repositories/{created_repo_id}/proposals/{prop_id}/approve"
+            )
+            assert app_resp.status_code == 200
+
+            rej_patch = await api.post(
+                f"/api/v1/repositories/{created_repo_id}/contributions/{contrib_id}/patch/reject"
+            )
+            assert rej_patch.status_code == 200
+
+            exec_resp = await api.post(
+                f"/api/v1/repositories/{created_repo_id}/proposals/{prop_id}/execute"
+            )
+            assert exec_resp.status_code == 409
+            assert "rejected" in exec_resp.json()["detail"].lower()
+    finally:
+        if created_repo_id is not None:
+            async with AsyncSessionLocal() as db:
+                row = await db.scalar(select(Repository).where(Repository.id == created_repo_id))
+                if row is not None:
+                    await db.delete(row)
+                await db.commit()

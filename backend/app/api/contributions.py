@@ -271,14 +271,19 @@ async def investigate_contribution_endpoint(
     repo = await _load_repo_or_404(repo_id, db)
     session = await _load_contribution_or_404(repo_id, contribution_id, db)
 
-    res = await investigate_issue_against_repository(
-        repo=repo,
-        issue_data=session.issue_data_json,
-        issue_analysis=session.issue_analysis_json,
-        db=db,
-        top_k=payload.top_k if payload else 10,
-        settings=get_settings(),
-    )
+    try:
+        res = await investigate_issue_against_repository(
+            repo=repo,
+            issue_data=session.issue_data_json,
+            issue_analysis=session.issue_analysis_json,
+            db=db,
+            top_k=payload.top_k if payload else 10,
+            settings=get_settings(),
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
 
     session.version_id = uuid.UUID(res["version_id"])
     session.investigation_json = {

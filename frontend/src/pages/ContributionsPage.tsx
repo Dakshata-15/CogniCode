@@ -178,7 +178,21 @@ export function ContributionsPage() {
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Failed to load repositories."));
 
-    apiClient.getMcpCapabilities().then(setCapabilities).catch(() => {});
+    apiClient
+      .getMcpCapabilities()
+      .then(setCapabilities)
+      .catch(() =>
+        setCapabilities({
+          connected: false,
+          mode: "builtin",
+          server_name: null,
+          available_tools: [],
+          supported_workflow_tools: [],
+          missing_tools: [],
+          write_enabled: false,
+          error: "Unable to query MCP capabilities.",
+        })
+      );
   }, [searchParams]);
 
   async function refreshHistory(repoId: string) {
@@ -1266,7 +1280,7 @@ export function ContributionsPage() {
                               <>
                                 <button
                                   type="button"
-                                  disabled={busyStep !== null}
+                                  disabled={busyStep !== null || patch.status === "REJECTED"}
                                   onClick={() => handleProposalAction(prop, "approve")}
                                   className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
                                 >
@@ -1287,7 +1301,7 @@ export function ContributionsPage() {
                             {prop.status === "APPROVED" && (
                               <button
                                 type="button"
-                                disabled={busyStep !== null}
+                                disabled={busyStep !== null || patch.status === "REJECTED"}
                                 onClick={() => handleProposalAction(prop, "execute")}
                                 className="inline-flex items-center gap-1 rounded bg-accent-violet px-3 py-1 text-[11px] font-medium text-white hover:bg-accent-violet/90 disabled:opacity-50 cursor-pointer"
                               >

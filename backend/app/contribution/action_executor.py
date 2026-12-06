@@ -230,6 +230,15 @@ async def execute_approved_proposal(
             f"Execution denied: proposal status is '{prop.status.value}'. Explicit human approval ('APPROVED') is required."
         )
 
+    if prop.contribution_id is not None:
+        linked_session = await db.scalar(
+            select(ContributionSession).where(ContributionSession.id == prop.contribution_id)
+        )
+        if linked_session is not None and (linked_session.patch_json or {}).get("status") == "REJECTED":
+            raise ProposalStateError(
+                "Execution denied: the associated code patch has been rejected. Generate a new patch and proposal."
+            )
+
     payload = dict(prop.payload_json or {})
     # Revalidate repository identity matches registered repo
     payload_owner = str(payload.get("owner") or repo.owner)
