@@ -1,14 +1,17 @@
 """Controlled, repository-aware, allowlist-restricted sandbox test runner for Phase 7."""
 
 import asyncio
+import ctypes
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from typing import Any
 
@@ -77,13 +80,106 @@ class RepoBuildDetection:
     has_python_project: bool = False
 
 
-def _sanitize_output(text: str, settings: Settings) -> str:
-    cleaned = text or ""
+_SENSITIVE_ENV_VARS = frozenset(
+    {
+        "OPENAI_API_KEY",
+        "GITHUB_TOKEN",
+        "GITHUB_WEBHOOK_SECRET",
+        "DATABASE_URL",
+        "DATABASE_SYNC_URL",
+    }
+)
+
+
+def _normalize_terminal_output(text: str) -> str:
+    """Normalize CRLF and collapse carriage-return progress overwrites without dropping errors."""
+    normalized = (text or "").replace("\r\n", "\n")
+    if "\r" not in normalized:
+        return normalized
+    lines: list[str] = []
+    for raw_line in normalized.split("\n"):
+        if "\r" in raw_line:
+            parts = [p for p in raw_line.split("\r") if p]
+            lines.append(parts[-1] if parts else "")
+        else:
+            lines.append(raw_line)
+    return "\n".join(lines)
+
+
+def _sanitize_output(text: str, settings: Settings, max_chars: int = 12000) -> str:
+    """Redact secrets and bound output while preserving both head diagnostics and tail failures."""
+    cleaned = _normalize_terminal_output(text or "")
     for secret in (settings.github_token, settings.openai_api_key, settings.github_webhook_secret):
         if secret and secret.strip():
             cleaned = cleaned.replace(secret.strip(), "[REDACTED]")
     cleaned = _TOKEN_REDACT_RE.sub("[REDACTED]", cleaned)
-    return cleaned[-6000:]
+    if len(cleaned) <= max_chars:
+        return cleaned
+    head_len = max(1000, max_chars // 3)
+    tail_len = max(2000, max_chars - head_len)
+    omitted = len(cleaned) - head_len - tail_len
+    return f"{cleaned[:head_len]}\n... [truncated {omitted} chars] ...\n{cleaned[-tail_len:]}"
+
+
+def _to_windows_short_path(path: Path) -> Path:
+    """Resolve an ASCII 8.3 short path on Windows when available; return original path otherwise."""
+    if sys.platform != "win32":
+        return path
+    raw = str(path)
+    if raw.isascii() and "?" not in raw:
+        return path
+    try:
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        buf_len = max(1024, len(raw) + 256)
+        buf = ctypes.create_unicode_buffer(buf_len)
+        res = kernel32.GetShortPathNameW(raw, buf, buf_len)
+        if res and res < buf_len and buf.value:
+            candidate = Path(buf.value)
+            if str(candidate).isascii() and "?" not in buf.value and candidate.exists():
+                return candidate
+    except Exception:
+        pass
+    return path
+
+
+def resolve_sandbox_storage_root(configured_root: Path) -> Path:
+    """Choose a disposable sandbox root that avoids non-ASCII Windows cmd.exe path corruption."""
+    resolved_cfg = configured_root.resolve()
+    if sys.platform != "win32" or str(resolved_cfg).isascii():
+        return configured_root
+
+    # Windows cmd.exe batch wrappers (mvnw.cmd / gradlew.bat) corrupt non-ASCII %CD% into '???',
+    # causing MavenCli.initialize() to throw InvalidPathException before SLF4J initializes.
+    temp_root = Path(tempfile.gettempdir()).resolve() / "cognicode_sandboxes"
+    if str(temp_root).isascii():
+        return temp_root
+
+    temp_short = _to_windows_short_path(Path(tempfile.gettempdir()).resolve()) / "cognicode_sandboxes"
+    if str(temp_short).isascii():
+        return temp_short
+
+    resolved_cfg.mkdir(parents=True, exist_ok=True)
+    short_cfg = _to_windows_short_path(resolved_cfg)
+    if str(short_cfg).isascii():
+        return short_cfg
+
+    drive_root = Path(os.environ.get("SystemDrive", "C:") + "\\") / "cognicode_sandboxes"
+    try:
+        drive_root.mkdir(parents=True, exist_ok=True)
+        return drive_root
+    except OSError:
+        return configured_root
+
+
+def _build_sandbox_env(working_dir: Path, profile_key: str) -> dict[str, str]:
+    """Build a secret-stripped subprocess environment tailored for the sandbox runner."""
+    env = {k: v for k, v in os.environ.items() if k.upper() not in _SENSITIVE_ENV_VARS}
+    env.setdefault("CI", "true")
+    if profile_key == "maven_test":
+        env["MAVEN_BATCH_ECHO"] = "off"
+        if str(working_dir).isascii():
+            env["MAVEN_BASEDIR"] = str(working_dir)
+    return env
 
 
 def _validate_profile_key(runner_profile: str) -> str:
@@ -348,10 +444,12 @@ def _run_subprocess_sync(
     cmd: list[str],
     cwd: Path,
     timeout_seconds: int,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         cmd,
         cwd=str(cwd),
+        env=env,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -359,6 +457,95 @@ def _run_subprocess_sync(
         timeout=timeout_seconds,
         shell=False,
     )
+
+
+def _coerce_timeout_stream(stream: str | bytes | None) -> str:
+    if stream is None:
+        return ""
+    if isinstance(stream, bytes):
+        return stream.decode("utf-8", errors="replace")
+    return stream
+
+
+def _is_maven_null_logger_failure(stderr: str) -> bool:
+    lowered = (stderr or "").lower()
+    return (
+        'because "logger" is null' in lowered
+        or ("clireportingutils.showerror" in lowered and "nullpointerexception" in lowered)
+        or ("slf4j" in lowered and ("no slf4j providers" in lowered or "failed to load class" in lowered))
+    )
+
+
+def _diagnose_maven_bootstrap(
+    original_dir: Path,
+    exec_dir: Path,
+    sandbox_env: dict[str, str],
+    raw_stdout: str,
+    raw_stderr: str,
+) -> str:
+    """Surface actionable root-cause details when Maven fails before SLF4J logger initialization."""
+    notes: list[str] = []
+    if _is_maven_null_logger_failure(raw_stderr):
+        notes.append(
+            "MavenCli threw an exception during early bootstrap (before MavenCli.logging() initialized SLF4J), "
+            "causing CLIReportingUtils.showError(null, ...) to raise a secondary NullPointerException that masks the primary exception."
+        )
+
+    orig_str = str(original_dir)
+    exec_str = str(exec_dir)
+    if not orig_str.isascii():
+        if exec_str.isascii():
+            notes.append(
+                f"Original sandbox path contained non-ASCII characters ({orig_str!r}); executed via ASCII path ({exec_str!r})."
+            )
+        else:
+            notes.append(
+                f"Working directory contains non-ASCII characters ({orig_str!r}) and no ASCII short path was available; "
+                "Windows cmd.exe can corrupt %CD% to '????', triggering InvalidPathException in MavenCli.initialize()."
+            )
+
+    wrapper_props = exec_dir / ".mvn" / "wrapper" / "maven-wrapper.properties"
+    if wrapper_props.is_file():
+        try:
+            props_text = wrapper_props.read_text(encoding="utf-8", errors="replace").strip()
+            dist_match = re.search(r"^\s*distributionUrl\s*=\s*(.+)$", props_text, re.MULTILINE)
+            ver_match = re.search(r"^\s*wrapperVersion\s*=\s*(.+)$", props_text, re.MULTILINE)
+            notes.append(
+                f"Wrapper properties: wrapperVersion={ver_match.group(1).strip() if ver_match else 'unknown'}, "
+                f"distributionUrl={dist_match.group(1).strip() if dist_match else 'missing'}."
+            )
+        except OSError as exc:
+            notes.append(f"Could not read .mvn/wrapper/maven-wrapper.properties: {exc}")
+
+    for cfg_name in (".mvn/jvm.config", ".mvn/maven.config"):
+        cfg_file = exec_dir / cfg_name
+        if cfg_file.is_file():
+            try:
+                content = cfg_file.read_text(encoding="utf-8", errors="replace").strip()
+                notes.append(f"{cfg_name} present: {content[:200]!r}")
+            except OSError as exc:
+                notes.append(f"Could not read {cfg_name}: {exc}")
+
+    java_home = sandbox_env.get("JAVA_HOME", "")
+    maven_opts = sandbox_env.get("MAVEN_OPTS", "")
+    java_tool_opts = sandbox_env.get("JAVA_TOOL_OPTIONS", "")
+    classpath_env = sandbox_env.get("CLASSPATH", "")
+    notes.append(
+        f"Environment: JAVA_HOME={java_home or '<unset>'}, MAVEN_BASEDIR={sandbox_env.get('MAVEN_BASEDIR', '<unset>')}"
+        + (f", MAVEN_OPTS={maven_opts}" if maven_opts else "")
+        + (f", JAVA_TOOL_OPTIONS={java_tool_opts}" if java_tool_opts else "")
+        + (f", CLASSPATH={classpath_env}" if classpath_env else "")
+    )
+
+    error_lines = [
+        line.strip()
+        for line in (raw_stdout or "").splitlines()
+        if any(tok in line.lower() for tok in ("[error]", "exception", "error:", "cannot ", "invalid"))
+    ]
+    if error_lines:
+        notes.append("Captured early stdout error indicators: " + " | ".join(error_lines[:5]))
+
+    return "[Maven Bootstrap Diagnostic]\n" + "\n".join(f"- {n}" for n in notes)
 
 
 def _classify_execution_outcome(
@@ -383,16 +570,27 @@ def _classify_execution_outcome(
             if "there are no tests to run" in combined:
                 return "NO_TESTS_COLLECTED"
             return "PASSED"
-        if "no tests were executed" in combined or "there are no tests to run" in combined:
-            return "NO_TESTS_COLLECTED"
         if (
-            "java_home" in combined
+            "java_home environment variable is not defined correctly" in combined
+            or "java_home" in combined and "is not defined" in combined
             or "no compiler is provided" in combined
             or "non-resolvable parent pom" in combined
             or "failed to read artifact descriptor" in combined
+            or "cannot start maven from wrapper" in combined
         ):
             return "CONFIGURATION_ERROR"
-        if "there are test failures" in combined or "failures:" in combined or "errors:" in combined:
+        if _is_maven_null_logger_failure(stderr) or "classworlds" in combined and "exception" in combined:
+            return "EXECUTION_ERROR"
+        if "no tests were executed" in combined or "there are no tests to run" in combined:
+            return "NO_TESTS_COLLECTED"
+        if (
+            "there are test failures" in combined
+            or "[error] failures:" in combined
+            or "[error] errors:" in combined
+            or bool(re.search(r"tests run:\s*\d+,\s*failures:\s*[1-9]", combined))
+            or bool(re.search(r"tests run:\s*\d+,\s*failures:\s*\d+,\s*errors:\s*[1-9]", combined))
+            or ("maven-surefire-plugin" in combined and "tests run:" in combined)
+        ):
             return "TESTS_FAILED"
         return "EXECUTION_ERROR"
 
@@ -468,13 +666,20 @@ async def run_sandboxed_tests(
     target_test_paths: list[str] | None = None,
     settings: Settings | None = None,
     clone_url_override: str | None = None,
-    timeout_seconds: int = 120,
+    timeout_seconds: int | None = None,
 ) -> dict[str, Any]:
     """Clone into an isolated temp directory, validate repo build compatibility, apply patch, and run tests."""
     cfg = settings or get_settings()
     profile_key = _validate_profile_key(runner_profile)
     # Validate paths upfront before cloning
     build_allowlisted_command(profile_key, target_test_paths, working_dir=None)
+
+    effective_timeout = (
+        timeout_seconds
+        if timeout_seconds is not None
+        else (300 if profile_key in {"maven_test", "gradle_test"} else 120)
+    )
+    sandbox_storage_root = resolve_sandbox_storage_root(cfg.repo_storage_dir)
 
     t0 = time.perf_counter()
     executed_at = datetime.now(timezone.utc).isoformat()
@@ -483,14 +688,15 @@ async def run_sandboxed_tests(
     async with temporary_git_clone(
         clone_url=clone_url_override or repo.url,
         branch=repo.default_branch,
-        storage_root=cfg.repo_storage_dir,
+        storage_root=sandbox_storage_root,
         timeout_seconds=cfg.clone_timeout_seconds,
         max_repo_size_mb=cfg.max_repo_size_mb,
     ) as cloned:
         if patch_files:
             applied_files = _apply_patch_to_sandbox(cloned.local_path, patch_files)
 
-        detection = detect_sandbox_build_info(cloned.local_path)
+        exec_dir = _to_windows_short_path(cloned.local_path)
+        detection = detect_sandbox_build_info(exec_dir)
         compatible, incompat_reason = check_profile_compatibility(profile_key, detection)
         if not compatible:
             raise IncompatibleTestProfileError(
@@ -500,7 +706,7 @@ async def run_sandboxed_tests(
         cmd, display_cmd = build_allowlisted_command(
             runner_profile=profile_key,
             target_test_paths=target_test_paths,
-            working_dir=cloned.local_path,
+            working_dir=exec_dir,
         )
         working_dir_label = f"sandbox/{cloned.local_path.parent.name}/repo"
 
@@ -523,16 +729,30 @@ async def run_sandboxed_tests(
                 "actually_executed": False,
             }
 
+        sandbox_env = _build_sandbox_env(exec_dir, profile_key)
         try:
             proc = await asyncio.to_thread(
-                _run_subprocess_sync, cmd, cloned.local_path, timeout_seconds
+                _run_subprocess_sync, cmd, exec_dir, effective_timeout, sandbox_env
             )
             duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-            out_clean = _sanitize_output(proc.stdout, cfg)
-            err_clean = _sanitize_output(proc.stderr, cfg)
+            raw_out = proc.stdout or ""
+            raw_err = proc.stderr or ""
             classified = _classify_execution_outcome(
-                profile_key, proc.returncode, out_clean, err_clean
+                profile_key, proc.returncode, raw_out, raw_err
             )
+            if (
+                profile_key == "maven_test"
+                and proc.returncode != 0
+                and classified in {"EXECUTION_ERROR", "CONFIGURATION_ERROR"}
+                and (_is_maven_null_logger_failure(raw_err) or "classworlds" in raw_err.lower())
+            ):
+                diag = _diagnose_maven_bootstrap(
+                    cloned.local_path, exec_dir, sandbox_env, raw_out, raw_err
+                )
+                raw_err = f"{raw_err.rstrip()}\n\n{diag}".strip()
+
+            out_clean = _sanitize_output(raw_out, cfg)
+            err_clean = _sanitize_output(raw_err, cfg)
             return {
                 "runner_profile": profile_key,
                 "detected_project_type": detection.detected_project_type,
@@ -547,7 +767,11 @@ async def run_sandboxed_tests(
                 "executed_at": executed_at,
                 "actually_executed": True,
             }
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as exc:
+            out_clean = _sanitize_output(_coerce_timeout_stream(exc.stdout), cfg)
+            partial_err = _sanitize_output(_coerce_timeout_stream(exc.stderr), cfg)
+            timeout_msg = f"Test execution timed out after {effective_timeout} seconds."
+            err_clean = f"{partial_err}\n\n{timeout_msg}".strip() if partial_err else timeout_msg
             return {
                 "runner_profile": profile_key,
                 "detected_project_type": detection.detected_project_type,
@@ -556,8 +780,8 @@ async def run_sandboxed_tests(
                 "applied_patch_files": applied_files,
                 "status": "TIMEOUT",
                 "exit_code": None,
-                "stdout": "",
-                "stderr": f"Test execution timed out after {timeout_seconds} seconds.",
+                "stdout": out_clean,
+                "stderr": err_clean,
                 "duration_ms": round((time.perf_counter() - t0) * 1000.0, 2),
                 "executed_at": executed_at,
                 "actually_executed": True,

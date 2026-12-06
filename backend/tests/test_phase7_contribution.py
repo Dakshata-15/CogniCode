@@ -34,9 +34,13 @@ from app.contribution.patch_generator import (
 from app.contribution.test_runner import (
     DisallowedTestCommandError,
     IncompatibleTestProfileError,
+    _build_sandbox_env,
+    _classify_execution_outcome,
+    _sanitize_output,
     build_allowlisted_command,
     check_profile_compatibility,
     detect_sandbox_build_info,
+    resolve_sandbox_storage_root,
     run_sandboxed_tests,
 )
 from app.database.session import AsyncSessionLocal, check_database_health
@@ -900,3 +904,176 @@ async def test_profile_mapping_compatibility_wrappers_and_missing_executables(
                 if row is not None:
                     await db.delete(row)
                 await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_maven_wrapper_windows_non_ascii_slf4j_diagnostics_timeout_and_preservation(
+    tmp_path: Path,
+) -> None:
+    """Verify Maven wrapper handling, non-ASCII Windows safety, SLF4J NPE diagnostics, output limits, and isolation."""
+    # 1. Output preservation keeps BOTH head and tail when truncated, normalizes CR, and redacts secrets
+    cfg_secret = Settings(openai_api_key="sk-secret-value-1234567890", repo_storage_dir=tmp_path)
+    long_text = (
+        "HEAD_BOOTSTRAP_ERROR: sk-secret-value-1234567890\n"
+        "Downloading: 10%\rDownloading: 100%\n"
+        "HEAD_LINE_FINAL\n"
+        + ("M" * 13000)
+        + "\nTAIL_SUREFIRE_SUMMARY: Tests run: 5, Failures: 1"
+    )
+    sanitized = _sanitize_output(long_text, cfg_secret, max_chars=4000)
+    assert "[REDACTED]" in sanitized
+    assert "sk-secret-value-1234567890" not in sanitized
+    assert "Downloading: 100%" in sanitized
+    assert "Downloading: 10%" not in sanitized
+    assert "HEAD_LINE_FINAL" in sanitized
+    assert "TAIL_SUREFIRE_SUMMARY" in sanitized
+    assert "... [truncated " in sanitized
+
+    # 2. Classification separates infrastructure / SLF4J errors from Surefire test failures
+    assert (
+        _classify_execution_outcome(
+            "maven_test",
+            1,
+            "constituent[0]: file:/C:/maven/conf/logging/",
+            'java.lang.NullPointerException: Cannot invoke "org.slf4j.Logger.error(String, java.lang.Throwable)" because "logger" is null\n'
+            "\tat org.apache.maven.cli.CLIReportingUtils.showError(CLIReportingUtils.java:141)",
+        )
+        == "EXECUTION_ERROR"
+    )
+    assert (
+        _classify_execution_outcome(
+            "maven_test",
+            1,
+            "",
+            "The JAVA_HOME environment variable is not defined correctly",
+        )
+        == "CONFIGURATION_ERROR"
+    )
+    assert (
+        _classify_execution_outcome(
+            "maven_test",
+            1,
+            "[ERROR] Tests run: 12, Failures: 1, Errors: 0, Skipped: 0",
+            "",
+        )
+        == "TESTS_FAILED"
+    )
+
+    # 3. Non-ASCII storage_root on Windows resolves cleanly to an ASCII sandbox root & strips secrets from env
+    non_ascii_root = tmp_path / "ドキュメント" / "repos"
+    resolved_root = resolve_sandbox_storage_root(non_ascii_root)
+    assert str(resolved_root).isascii()
+    with patch.dict("os.environ", {"OPENAI_API_KEY": "sk-leak-check", "GITHUB_TOKEN": "ghp_leak"}):
+        s_env = _build_sandbox_env(tmp_path / "ascii_repo", "maven_test")
+    assert "OPENAI_API_KEY" not in s_env
+    assert "GITHUB_TOKEN" not in s_env
+    assert s_env.get("MAVEN_BASEDIR") == str(tmp_path / "ascii_repo")
+
+    # 4. Build a disposable local Maven git repository to exercise run_sandboxed_tests end-to-end
+    maven_git = tmp_path / "maven_repo_src"
+    maven_git.mkdir()
+    _run_git(maven_git, "init", "-b", "main")
+    _run_git(maven_git, "config", "user.email", "test@cognicode.local")
+    _run_git(maven_git, "config", "user.name", "CogniCode Test")
+    (maven_git / "pom.xml").write_text(
+        "<project><modelVersion>4.0.0</modelVersion><groupId>com.example</groupId>"
+        "<artifactId>demo</artifactId><version>1.0.0</version></project>\n",
+        encoding="utf-8",
+    )
+    (maven_git / ".mvn" / "wrapper").mkdir(parents=True)
+    (maven_git / ".mvn" / "wrapper" / "maven-wrapper.properties").write_text(
+        "wrapperVersion=3.3.4\ndistributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.10.2/apache-maven-3.10.2-bin.zip\n",
+        encoding="utf-8",
+    )
+    (maven_git / "mvnw").write_text(
+        "#!/bin/sh\necho '[INFO] Tests run: 1, Failures: 0, Errors: 0'\nexit 0\n",
+        encoding="utf-8",
+    )
+    (maven_git / "mvnw.cmd").write_text(
+        "@echo off\r\necho CWD=%CD%\r\necho [INFO] Tests run: 1, Failures: 0, Errors: 0\r\nexit /b 0\r\n",
+        encoding="utf-8",
+    )
+    _run_git(maven_git, "add", ".")
+    _run_git(maven_git, "commit", "-m", "initial maven wrapper repo")
+
+    dummy_repo = Repository(
+        id=uuid.uuid4(),
+        url="https://github.com/cognicode-verify/maven-sandbox-test",
+        owner="cognicode-verify",
+        name="maven-sandbox-test",
+        default_branch="main",
+    )
+
+    # 4a. Running with non-ASCII configured repo_storage_dir succeeds without '?' corruption
+    cfg_non_ascii = Settings(repo_storage_dir=non_ascii_root)
+    ok_res = await run_sandboxed_tests(
+        repo=dummy_repo,
+        runner_profile="maven_test",
+        settings=cfg_non_ascii,
+        clone_url_override=str(maven_git),
+    )
+    assert ok_res["status"] == "PASSED"
+    assert ok_res["exit_code"] == 0
+    assert "??" not in ok_res["stdout"]
+    assert "mvnw" in ok_res["command"]
+
+    # 4b. Maven startup / SLF4J null-logger failure surfaces root-cause diagnostics and stays EXECUTION_ERROR
+    fake_npe_proc = subprocess.CompletedProcess(
+        args=["mvnw.cmd", "test"],
+        returncode=1,
+        stdout="[ERROR] InvalidPathException: Illegal char <?> in maven.multiModuleProjectDirectory\nconstituent[0]: file:/maven/",
+        stderr=(
+            'java.lang.NullPointerException: Cannot invoke "org.slf4j.Logger.error(String, java.lang.Throwable)" because "logger" is null\n'
+            "\tat org.apache.maven.cli.CLIReportingUtils.showError(CLIReportingUtils.java:141)\n"
+            "\tat org.apache.maven.cli.MavenCli.doMain(MavenCli.java:306)"
+        ),
+    )
+    with patch("app.contribution.test_runner._run_subprocess_sync", return_value=fake_npe_proc):
+        npe_res = await run_sandboxed_tests(
+            repo=dummy_repo,
+            runner_profile="maven_test",
+            settings=cfg_non_ascii,
+            clone_url_override=str(maven_git),
+        )
+    assert npe_res["status"] == "EXECUTION_ERROR"
+    assert "[Maven Bootstrap Diagnostic]" in npe_res["stderr"]
+    assert "before MavenCli.logging() initialized SLF4J" in npe_res["stderr"]
+    assert "InvalidPathException" in npe_res["stderr"]
+    assert "InvalidPathException" in npe_res["stdout"]
+
+    # 4c. Maven startup failure (missing JAVA_HOME) -> CONFIGURATION_ERROR
+    fake_cfg_proc = subprocess.CompletedProcess(
+        args=["mvnw.cmd", "test"],
+        returncode=1,
+        stdout="",
+        stderr="The JAVA_HOME environment variable is not defined correctly",
+    )
+    with patch("app.contribution.test_runner._run_subprocess_sync", return_value=fake_cfg_proc):
+        cfg_err_res = await run_sandboxed_tests(
+            repo=dummy_repo,
+            runner_profile="maven_test",
+            settings=cfg_non_ascii,
+            clone_url_override=str(maven_git),
+        )
+    assert cfg_err_res["status"] == "CONFIGURATION_ERROR"
+
+    # 4d. Timeout preserves partial stdout/stderr and classifies as TIMEOUT while leaving source repo untouched
+    timeout_exc = subprocess.TimeoutExpired(
+        cmd=["mvnw.cmd", "test"],
+        timeout=5,
+        output=b"Running DemoTest...\n",
+        stderr=b"Partial stderr trace\n",
+    )
+    with patch("app.contribution.test_runner._run_subprocess_sync", side_effect=timeout_exc):
+        to_res = await run_sandboxed_tests(
+            repo=dummy_repo,
+            runner_profile="maven_test",
+            settings=cfg_non_ascii,
+            clone_url_override=str(maven_git),
+            timeout_seconds=5,
+        )
+    assert to_res["status"] == "TIMEOUT"
+    assert "Running DemoTest..." in to_res["stdout"]
+    assert "Partial stderr trace" in to_res["stderr"]
+    assert "timed out after 5 seconds" in to_res["stderr"]
+    assert "demo" in (maven_git / "pom.xml").read_text(encoding="utf-8")
