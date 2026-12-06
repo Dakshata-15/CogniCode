@@ -84,10 +84,12 @@ class RepoBuildDetection:
 _SENSITIVE_ENV_VARS = frozenset(
     {
         "OPENAI_API_KEY",
+        "GEMINI_API_KEY",
         "GITHUB_TOKEN",
         "GITHUB_WEBHOOK_SECRET",
         "DATABASE_URL",
         "DATABASE_SYNC_URL",
+        "POSTGRES_PASSWORD",
     }
 )
 
@@ -110,7 +112,12 @@ def _normalize_terminal_output(text: str) -> str:
 def _sanitize_output(text: str, settings: Settings, max_chars: int = 12000) -> str:
     """Redact secrets and bound output while preserving both head diagnostics and tail failures."""
     cleaned = _normalize_terminal_output(text or "")
-    for secret in (settings.github_token, settings.openai_api_key, settings.github_webhook_secret):
+    for secret in (
+        settings.github_token,
+        settings.openai_api_key,
+        settings.gemini_api_key,
+        settings.github_webhook_secret,
+    ):
         if secret and secret.strip():
             cleaned = cleaned.replace(secret.strip(), "[REDACTED]")
     cleaned = _TOKEN_REDACT_RE.sub("[REDACTED]", cleaned)

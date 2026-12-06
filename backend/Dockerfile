@@ -19,7 +19,8 @@ COPY . .
 RUN addgroup --system cognicode \
     && adduser --system --ingroup cognicode cognicode \
     && mkdir -p /app/data/repos \
-    && chown -R cognicode:cognicode /app
+    && chown -R cognicode:cognicode /app \
+    && chmod 755 /app/data /app/data/repos
 
 USER cognicode
 

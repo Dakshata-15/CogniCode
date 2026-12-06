@@ -253,7 +253,8 @@ async def run_ingestion_job(
                         version = await db.scalar(
                             select(RepositoryVersion).where(RepositoryVersion.id == version_id)
                         )
-                        assert repo is not None and version is not None
+                        if repo is None or version is None:
+                            return
                         embeddings_status = f"failed: {_sanitize_error(str(emb_exc))}"
                         logger.warning(
                             "Embedding stage failed for %s/%s; keeping AST index: %s",

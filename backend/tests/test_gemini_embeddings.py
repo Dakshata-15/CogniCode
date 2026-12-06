@@ -157,6 +157,30 @@ async def test_gemini_retries_on_429_normalizes_1536_redacts_secrets_and_validat
         with pytest.raises(EmbeddingGenerationError, match="dimension mismatch"):
             await dim_client.embed_texts(["test"])
 
+    # Daily quota exhaustion must fail fast without retrying or sleeping 65s
+    daily_calls = 0
+
+    def daily_quota_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal daily_calls
+        daily_calls += 1
+        return httpx.Response(
+            429,
+            json={
+                "error": {
+                    "code": 429,
+                    "status": "RESOURCE_EXHAUSTED",
+                    "message": "Embed content requests per day limit exceeded on Free Tier. Please retry in 18h.",
+                    "details": [{"retryDelay": "68000s"}],
+                }
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(daily_quota_handler)) as daily_http:
+        daily_client = GeminiEmbeddingClient(settings=cfg, http_client=daily_http)
+        with pytest.raises(EmbeddingGenerationError, match="daily quota exhausted"):
+            await daily_client.embed_texts(["test"], max_retries=5)
+        assert daily_calls == 1
+
 
 @pytest.mark.asyncio
 async def test_gemini_pgvector_storage_cache_reuse_vector_hybrid_and_isolation() -> None:

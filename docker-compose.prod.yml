@@ -11,6 +11,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-cognicode}
     volumes:
       - cognicode_pgdata_prod:/var/lib/postgresql/data
+      - ./backend/app/database/init_pgvector.sql:/docker-entrypoint-initdb.d/01-init-pgvector.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cognicode} -d ${POSTGRES_DB:-cognicode}"]
       interval: 10s
@@ -31,7 +32,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-cognicode}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-cognicode}
       DATABASE_SYNC_URL: postgresql+psycopg://${POSTGRES_USER:-cognicode}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-cognicode}
-      CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost:8080"]}
+      CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost:8080","http://127.0.0.1:8080"]}
       REPO_STORAGE_DIR: /app/data/repos
       LLM_PROVIDER: ${LLM_PROVIDER:-openai}
       EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-auto}

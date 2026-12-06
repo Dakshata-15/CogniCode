@@ -21,6 +21,28 @@ logger = logging.getLogger(__name__)
 _GEMINI_MAX_BATCH_REQUESTS = 20
 _GEMINI_MAX_BATCH_CHARS = 20_000
 _RETRY_IN_TEXT_RE = re.compile(r"retry in\s+([0-9]+(?:\.[0-9]+)?)s", re.IGNORECASE)
+_SHARED_HTTP_CLIENTS: dict[int, httpx.AsyncClient] = {}
+
+
+def _get_shared_http_client() -> httpx.AsyncClient:
+    """Return a per-event-loop persistent HTTP client to reuse TLS/keep-alive connections."""
+    loop = asyncio.get_running_loop()
+    loop_key = id(loop)
+    existing = _SHARED_HTTP_CLIENTS.get(loop_key)
+    if existing is not None and not existing.is_closed:
+        return existing
+
+    # Prune stale/closed clients from ended event loops (e.g., across asyncio.run calls)
+    for k in list(_SHARED_HTTP_CLIENTS):
+        if _SHARED_HTTP_CLIENTS[k].is_closed or len(_SHARED_HTTP_CLIENTS) >= 8:
+            _SHARED_HTTP_CLIENTS.pop(k, None)
+
+    client = httpx.AsyncClient(
+        timeout=30.0,
+        limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+    )
+    _SHARED_HTTP_CLIENTS[loop_key] = client
+    return client
 
 
 def _extract_gemini_error_detail(resp: httpx.Response, raw_key: str) -> tuple[str, str]:
@@ -48,23 +70,15 @@ def _extract_gemini_error_detail(resp: httpx.Response, raw_key: str) -> tuple[st
     return err_status, detail
 
 
-def _parse_retry_after(header_value: str | None) -> float | None:
-    if not header_value:
-        return None
-    try:
-        seconds = float(header_value.strip())
-    except ValueError:
-        return None
-    if seconds <= 0:
-        return None
-    return min(65.0, seconds)
-
-
-def _extract_gemini_retry_delay(resp: httpx.Response, detail: str) -> float | None:
-    """Inspect Retry-After header, RetryInfo.retryDelay JSON, or text hint for backoff timing."""
-    from_header = _parse_retry_after(resp.headers.get("Retry-After"))
-    if from_header is not None:
-        return from_header
+def _extract_gemini_retry_delay_raw(resp: httpx.Response, detail: str) -> float | None:
+    """Return raw server-requested retry delay in seconds (unbounded) if available."""
+    if resp.headers.get("Retry-After"):
+        try:
+            secs = float(resp.headers["Retry-After"].strip())
+            if secs > 0:
+                return secs
+        except ValueError:
+            pass
     try:
         payload = resp.json()
         if isinstance(payload, list) and payload:
@@ -76,15 +90,24 @@ def _extract_gemini_retry_delay(resp: httpx.Response, detail: str) -> float | No
                     val = item["retryDelay"].strip().rstrip("s")
                     secs = float(val)
                     if secs > 0:
-                        return min(65.0, secs + 1.0)
+                        return secs
     except Exception:  # noqa: BLE001
         pass
     match = _RETRY_IN_TEXT_RE.search(detail)
     if match:
         secs = float(match.group(1))
         if secs > 0:
-            return min(65.0, secs + 1.0)
+            return secs
     return None
+
+
+def _is_daily_quota_exhausted(lower_err: str, raw_retry_delay: float | None) -> bool:
+    """Detect daily (RPD) exhaustion where short per-minute retries cannot succeed."""
+    if "per day" in lower_err or "requests per day" in lower_err:
+        return True
+    if raw_retry_delay is not None and raw_retry_delay > 120.0:
+        return True
+    return False
 
 
 class GeminiEmbeddingClient:
@@ -191,11 +214,8 @@ class GeminiEmbeddingClient:
         for attempt in range(max_retries + 1):
             retry_delay: float | None = None
             try:
-                if self._injected_client is not None:
-                    resp = await _post_once(self._injected_client)
-                else:
-                    async with httpx.AsyncClient() as client:
-                        resp = await _post_once(client)
+                http_client = self._injected_client or _get_shared_http_client()
+                resp = await _post_once(http_client)
 
                 if resp.status_code == 200:
                     data = resp.json()
@@ -239,7 +259,17 @@ class GeminiEmbeddingClient:
                         f"Gemini embeddings API error (HTTP {resp.status_code}){detail}"
                     )
 
-                retry_delay = _extract_gemini_retry_delay(resp, detail)
+                raw_retry_delay = _extract_gemini_retry_delay_raw(resp, detail)
+                if resp.status_code == 429 and _is_daily_quota_exhausted(lower_err, raw_retry_delay):
+                    raise EmbeddingGenerationError(
+                        f"Gemini embeddings daily quota exhausted (HTTP {resp.status_code}){detail}"
+                    )
+
+                retry_delay = (
+                    min(65.0, raw_retry_delay + (0.0 if resp.headers.get("Retry-After") else 1.0))
+                    if raw_retry_delay is not None
+                    else None
+                )
                 if retry_delay is not None:
                     logger.info(
                         "Gemini embedding API rate-limited (HTTP %s); retrying in %.1fs (attempt %s/%s).",
