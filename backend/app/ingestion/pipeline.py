@@ -272,7 +272,11 @@ async def run_ingestion_job(
                             file_id_by_path=file_id_by_path,
                             symbol_id_by_qname=symbol_id_by_qname,
                             symbol_id_by_short_name=symbol_id_by_short_name,
+                            source_package=parsed.package_name,
+                            source_imports=parsed.imports,
                         )
+                        if target_fid == src_fid:
+                            continue
                         db.add(
                             Dependency(
                                 version_id=version.id,

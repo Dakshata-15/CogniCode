@@ -83,6 +83,7 @@ def _format_edge_reason(
         DependencyType.CALL: "calls",
         DependencyType.HTTP_ROUTE: "routes to",
         DependencyType.DATA_ACCESS: "accesses",
+        DependencyType.TYPE_REFERENCE: "references",
     }
     verb = verb_map.get(edge.dependency_type, "depends on")
     return f"{dependent.label} {verb} {target.label} ({lines_str})"

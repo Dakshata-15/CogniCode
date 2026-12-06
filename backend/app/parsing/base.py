@@ -36,6 +36,8 @@ class FileParseResult:
 
     file_path: str
     language: str
+    package_name: str | None = None
+    imports: list[str] = field(default_factory=list)
     symbols: list[ParsedSymbol] = field(default_factory=list)
     dependencies: list[ParsedDependency] = field(default_factory=list)
     has_syntax_errors: bool = False

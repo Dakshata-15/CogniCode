@@ -35,6 +35,7 @@ class DependencyType(StrEnum):
     IMPLEMENTS = "IMPLEMENTS"
     HTTP_ROUTE = "HTTP_ROUTE"
     DATA_ACCESS = "DATA_ACCESS"
+    TYPE_REFERENCE = "TYPE_REFERENCE"
 
 
 class DependencyConfidence(StrEnum):

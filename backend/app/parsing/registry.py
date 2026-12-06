@@ -3,6 +3,7 @@
 from pathlib import Path, PurePosixPath
 import uuid
 
+from app.models.enums import DependencyType
 from app.parsing.base import FileParseResult, ParsedDependency
 from app.parsing.java_spring_parser import parse_java_file
 from app.parsing.js_ts_parser import parse_js_ts_file
@@ -35,19 +36,53 @@ def resolve_dependency_target(
     file_id_by_path: dict[str, uuid.UUID],
     symbol_id_by_qname: dict[str, tuple[uuid.UUID, uuid.UUID]],
     symbol_id_by_short_name: dict[str, list[tuple[uuid.UUID, uuid.UUID]]],
+    source_package: str | None = None,
+    source_imports: list[str] | None = None,
 ) -> tuple[uuid.UUID | None, uuid.UUID | None]:
-    """Resolve an import, inheritance, or injection target to an internal file/symbol if present."""
+    """Resolve an import, inheritance, injection, or type reference to an internal file/symbol."""
     target = dep.target_name.strip()
+    if not target:
+        return None, None
 
-    # 1. Exact qualified symbol match (e.g. com.acme.service.OrderService)
+    # 1. Exact qualified symbol match (e.g. org.springframework.samples.petclinic.owner.Owner)
     if target in symbol_id_by_qname:
         return symbol_id_by_qname[target]
 
-    # 2. Short class/type name match (e.g. OrderService in @Autowired or extends)
-    short = target.split(".")[-1]
-    candidates = symbol_id_by_short_name.get(short, [])
-    if len(candidates) == 1:
-        return candidates[0]
+    # 2. Unqualified short class/type name resolution with import & same-package scoping
+    if "." not in target:
+        imports = source_imports or []
+
+        # 2a. Explicit import matches take precedence (including external imports that shadow internal names)
+        explicit_matches = [imp for imp in imports if not imp.endswith(".*") and imp.endswith(f".{target}")]
+        if explicit_matches:
+            for imp in explicit_matches:
+                if imp in symbol_id_by_qname:
+                    return symbol_id_by_qname[imp]
+            return None, None
+
+        # 2b. Wildcard imports (e.g. import com.acme.model.*;)
+        for imp in imports:
+            if imp.endswith(".*"):
+                wildcard_qname = f"{imp[:-2]}.{target}"
+                if wildcard_qname in symbol_id_by_qname:
+                    return symbol_id_by_qname[wildcard_qname]
+
+        # 2c. Same-package resolution (Java classes in the same package require no import)
+        if source_package:
+            same_pkg_qname = f"{source_package}.{target}"
+            if same_pkg_qname in symbol_id_by_qname:
+                return symbol_id_by_qname[same_pkg_qname]
+
+        # 2d. Unique short-name fallback when package scope is absent (Python/JS/TS/default-package)
+        #     or for structural/DI annotations if unambiguous
+        if not source_package or dep.dependency_type in {
+            DependencyType.INJECTS,
+            DependencyType.EXTENDS,
+            DependencyType.IMPLEMENTS,
+        }:
+            candidates = symbol_id_by_short_name.get(target, [])
+            if len(candidates) == 1:
+                return candidates[0]
 
     # 3. Relative JS/TS import resolution (e.g. ./services/api or ../types/order)
     if target.startswith("."):
@@ -68,13 +103,14 @@ def resolve_dependency_target(
             if candidate_path in file_id_by_path:
                 return file_id_by_path[candidate_path], None
 
-    # 4. Python dotted import resolution (e.g. app.services.order_service -> backend/app/services/order_service.py)
-    dotted_as_path = target.replace(".", "/")
-    for indexed_path, fid in file_id_by_path.items():
-        no_ext = indexed_path.rsplit(".", 1)[0]
-        if no_ext == dotted_as_path or no_ext.endswith(f"/{dotted_as_path}") or no_ext.endswith(
-            f"/{dotted_as_path}/__init__"
-        ):
-            return fid, None
+    # 4. Dotted import/package path resolution (e.g. app.services.order_service or pkg.ClassName)
+    if "." in target and not target.endswith(".*"):
+        dotted_as_path = target.replace(".", "/")
+        for indexed_path, fid in file_id_by_path.items():
+            no_ext = indexed_path.rsplit(".", 1)[0]
+            if no_ext == dotted_as_path or no_ext.endswith(f"/{dotted_as_path}") or no_ext.endswith(
+                f"/{dotted_as_path}/__init__"
+            ):
+                return fid, None
 
     return None, None

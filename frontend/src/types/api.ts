@@ -27,7 +27,8 @@ export type DependencyType =
   | "EXTENDS"
   | "IMPLEMENTS"
   | "HTTP_ROUTE"
-  | "DATA_ACCESS";
+  | "DATA_ACCESS"
+  | "TYPE_REFERENCE";
 
 export type DependencyConfidence = "VERIFIED_STATIC" | "INFERRED";
 
