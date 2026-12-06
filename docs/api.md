@@ -10,6 +10,7 @@ Base prefix: `/api/v1`
 - `POST /api/v1/repositories` — Validates an HTTPS `github.com/{owner}/{repo}` URL, creates an initial `QUEUED` snapshot, and schedules background Git cloning + Tree-sitter AST ingestion.
 - `GET /api/v1/repositories` — Lists registered repositories with latest snapshot status, progress, languages, and stats.
 - `GET /api/v1/repositories/{repo_id}` — Returns details for a specific repository.
+- `GET /api/v1/repositories/{repo_id}/versions` — Lists indexed snapshot versions for repository/version selection.
 - `POST /api/v1/repositories/{repo_id}/reingest` — Queues a fresh ingestion snapshot (`202 Accepted`).
 - `DELETE /api/v1/repositories/{repo_id}` — Removes a repository and cascading snapshots.
 
@@ -20,9 +21,9 @@ Base prefix: `/api/v1`
 
 ## Hybrid Retrieval & Embeddings (Phase 3)
 - `POST /api/v1/repositories/{repo_id}/search/bm25` — Snapshot-scoped BM25 keyword retrieval over AST code chunks.
-- `POST /api/v1/repositories/{repo_id}/search/vector` — Snapshot-scoped `pgvector` cosine similarity search (`503` if embeddings or `OPENAI_API_KEY` are unavailable).
+- `POST /api/v1/repositories/{repo_id}/search/vector` — Snapshot-scoped `pgvector` cosine similarity search (`503` if embeddings or API key are unavailable).
 - `POST /api/v1/repositories/{repo_id}/search/hybrid` — Combines BM25 and `pgvector` cosine search via Reciprocal Rank Fusion (RRF), with explicit BM25 fallback diagnostics.
-- `POST /api/v1/repositories/{repo_id}/embeddings/generate` — Generates `1536`-dim OpenAI embeddings for un-embedded chunks, reusing unchanged chunk hashes.
+- `POST /api/v1/repositories/{repo_id}/embeddings/generate` — Generates `1536`-dim embeddings for un-embedded chunks, reusing unchanged chunk hashes.
 
 ## Benchmarks & Evaluation (Phase 3)
 - `GET /api/v1/benchmarks/questions`, `POST /api/v1/benchmarks/questions`, `POST /api/v1/benchmarks/seed`, `POST /api/v1/benchmarks/run`, `GET /api/v1/benchmarks/results`
@@ -32,4 +33,12 @@ Base prefix: `/api/v1`
 - `POST /api/v1/repositories/{repo_id}/conversations` — Creates a conversation bound to the active snapshot.
 - `GET /api/v1/repositories/{repo_id}/conversations/{conversation_id}/messages` — Returns conversation message history with verified citations and evidence status.
 - `DELETE /api/v1/repositories/{repo_id}/conversations/{conversation_id}` — Deletes a conversation.
-- `POST /api/v1/repositories/{repo_id}/conversations/{conversation_id}/ask` — Retrieves code chunks (Hybrid RRF or BM25 fallback), invokes the configured `LLMProvider`, runs independent citation verification (`VERIFIED`, `PARTIALLY_VERIFIED`, `INSUFFICIENT_EVIDENCE`), and persists verified responses. Returns `503` (`code="llm_not_configured"`) with retrieved snippets if no LLM API key is configured.
+- `POST /api/v1/repositories/{repo_id}/conversations/{conversation_id}/ask` — Retrieves code chunks, invokes the configured `LLMProvider`, runs independent citation verification (`VERIFIED`, `PARTIALLY_VERIFIED`, `INSUFFICIENT_EVIDENCE`), and persists verified responses.
+
+## Architecture Explorer & Change Impact Analysis (Phase 5)
+- `GET /api/v1/repositories/{repo_id}/architecture` — Builds directed, deduplicated, bounded architecture nodes & edges with `version_id`, `module`, `node_type`, `search`, `include_tests`, `include_isolated`, and `limit` filters.
+- `GET /api/v1/repositories/{repo_id}/architecture/nodes/{node_id}` — Returns full node metadata, AST symbols, and direct incoming/outgoing edges.
+- `GET /api/v1/repositories/{repo_id}/architecture/nodes/{node_id}/dependencies` — Returns direct outgoing dependencies and direct incoming dependents for a node.
+- `GET /api/v1/repositories/{repo_id}/components` — Lists indexed components & symbols for target selection in Impact Analysis.
+- `POST /api/v1/repositories/{repo_id}/impact-analysis` — Runs cycle-safe BFS reverse-dependency analysis returning direct dependents, potential indirect downstream impacts, related tests (`TEST_VERIFIED` vs `TEST_INFERRED`), outgoing dependencies, summary stats, and static-analysis limitations.
+- `GET /api/v1/repositories/{repo_id}/impact-analysis/paths?target_id=...&affected_id=...` — Returns bounded simple dependency paths between an affected node and target node.

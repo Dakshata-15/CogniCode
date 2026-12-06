@@ -1,9 +1,11 @@
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { MainLayout } from "./layouts/MainLayout";
+import { ArchitecturePage } from "./pages/ArchitecturePage";
 import { BenchmarksPage } from "./pages/BenchmarksPage";
 import { ChatPage } from "./pages/ChatPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { ExplorerPage } from "./pages/ExplorerPage";
+import { ImpactAnalysisPage } from "./pages/ImpactAnalysisPage";
 import { RepositoriesPage } from "./pages/RepositoriesPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { PhasePlaceholderPage } from "./pages/PhasePlaceholderPage";
@@ -17,35 +19,8 @@ export function App() {
           <Route path="repositories" element={<RepositoriesPage />} />
           <Route path="explorer" element={<ExplorerPage />} />
           <Route path="chat" element={<ChatPage />} />
-          <Route
-            path="architecture"
-            element={
-              <PhasePlaceholderPage
-                title="Architecture Explorer"
-                phase="Phase 5"
-                description="Interactive React Flow dependency visualization mapping modules, classes, and Spring Boot layers."
-                plannedCapabilities={[
-                  "Controller -> Service -> Repository -> Entity graph layers",
-                  "Verified static references vs inferred edges clearly distinguished",
-                  "Filter by module/component type and jump to source",
-                ]}
-              />
-            }
-          />
-          <Route
-            path="impact"
-            element={
-              <PhasePlaceholderPage
-                title="Code Change Impact Analysis"
-                phase="Phase 5"
-                description="Static-analysis estimate of direct dependents and downstream components affected when a file or symbol changes."
-                plannedCapabilities={[
-                  "Direct dependents vs downstream impact separation",
-                  "Supporting source citations and connection rationale",
-                ]}
-              />
-            }
-          />
+          <Route path="architecture" element={<ArchitecturePage />} />
+          <Route path="impact" element={<ImpactAnalysisPage />} />
           <Route
             path="activity"
             element={

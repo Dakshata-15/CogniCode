@@ -1,4 +1,5 @@
 import type {
+  ArchitectureGraphResponse,
   AskQuestionResponse,
   BenchmarkQuestion,
   BenchmarkResult,
@@ -9,10 +10,15 @@ import type {
   FileContentResponse,
   GenerateEmbeddingsResponse,
   HealthStatus,
+  ImpactPathsResponse,
+  ImpactReportResponse,
+  NodeDetailResponse,
   PublicSettings,
   Repository,
+  RepositoryComponentsResponse,
   RepositoryListResponse,
   RepositoryTreeResponse,
+  RepositoryVersion,
   RetrievalMode,
   RetrievalSearchResponse,
   SearchEngineMode,
@@ -144,4 +150,67 @@ export const apiClient = {
         body: JSON.stringify({ question, top_k: topK }),
       }
     ),
+  listRepositoryVersions: (repoId: string) =>
+    request<RepositoryVersion[]>(`/repositories/${repoId}/versions`),
+  getArchitectureGraph: (
+    repoId: string,
+    params?: {
+      versionId?: string;
+      module?: string;
+      nodeType?: string;
+      search?: string;
+      includeTests?: boolean;
+      includeIsolated?: boolean;
+      limit?: number;
+    }
+  ) => {
+    const qs = new URLSearchParams();
+    if (params?.versionId) qs.set("version_id", params.versionId);
+    if (params?.module) qs.set("module", params.module);
+    if (params?.nodeType) qs.set("node_type", params.nodeType);
+    if (params?.search) qs.set("search", params.search);
+    if (params?.includeTests !== undefined) qs.set("include_tests", String(params.includeTests));
+    if (params?.includeIsolated !== undefined)
+      qs.set("include_isolated", String(params.includeIsolated));
+    if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<ArchitectureGraphResponse>(`/repositories/${repoId}/architecture${suffix}`);
+  },
+  getArchitectureNodeDetail: (repoId: string, nodeId: string, versionId?: string) => {
+    const suffix = versionId ? `?version_id=${encodeURIComponent(versionId)}` : "";
+    return request<NodeDetailResponse>(
+      `/repositories/${repoId}/architecture/nodes/${nodeId}${suffix}`
+    );
+  },
+  listRepositoryComponents: (repoId: string, versionId?: string) => {
+    const suffix = versionId ? `?version_id=${encodeURIComponent(versionId)}` : "";
+    return request<RepositoryComponentsResponse>(`/repositories/${repoId}/components${suffix}`);
+  },
+  runImpactAnalysis: (
+    repoId: string,
+    payload: {
+      target_type: "file" | "symbol";
+      node_id?: string;
+      file_path?: string;
+      symbol_id?: string;
+      version_id?: string;
+      max_depth?: number;
+    }
+  ) =>
+    request<ImpactReportResponse>(`/repositories/${repoId}/impact-analysis`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getImpactPaths: (
+    repoId: string,
+    targetId: string,
+    affectedId: string,
+    versionId?: string
+  ) => {
+    const qs = new URLSearchParams({ target_id: targetId, affected_id: affectedId });
+    if (versionId) qs.set("version_id", versionId);
+    return request<ImpactPathsResponse>(
+      `/repositories/${repoId}/impact-analysis/paths?${qs.toString()}`
+    );
+  },
 };

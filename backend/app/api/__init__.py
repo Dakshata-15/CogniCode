@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter
 
+from app.api.architecture import router as architecture_router
 from app.api.benchmarks import router as benchmarks_router
 from app.api.chat import router as chat_router
 from app.api.explorer import router as explorer_router
@@ -18,3 +19,4 @@ api_router.include_router(explorer_router)
 api_router.include_router(retrieval_router)
 api_router.include_router(benchmarks_router)
 api_router.include_router(chat_router)
+api_router.include_router(architecture_router)

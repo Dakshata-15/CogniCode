@@ -333,3 +333,132 @@ export interface LLMUnavailableDetail {
   degraded_reason?: string | null;
   retrieved_chunks?: RetrievedEvidenceSnippet[];
 }
+
+export interface GraphNode {
+  id: string;
+  file_id: string;
+  label: string;
+  file_path: string;
+  module: string;
+  node_type: string;
+  language: string;
+  line_count: number;
+  start_line: number;
+  end_line: number;
+  is_important: boolean;
+  is_test: boolean;
+  annotations: string[];
+  symbol_count: number;
+  in_degree: number;
+  out_degree: number;
+}
+
+export interface GraphEdge {
+  id: string;
+  source: string;
+  target: string;
+  dependency_type: DependencyType;
+  confidence: DependencyConfidence;
+  target_name: string;
+  evidence_lines: number[];
+  label: string;
+}
+
+export interface ArchitectureGraphResponse {
+  repository_id: string;
+  version_id: string;
+  commit_sha: string;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  modules: string[];
+  node_type_counts: Record<string, number>;
+  total_nodes_available: number;
+  truncated: boolean;
+}
+
+export interface ConnectedEdge {
+  edge: GraphEdge;
+  peer: GraphNode;
+}
+
+export interface NodeDetailResponse {
+  repository_id: string;
+  version_id: string;
+  node: GraphNode;
+  symbols: SymbolSummary[];
+  incoming_edges: ConnectedEdge[];
+  outgoing_edges: ConnectedEdge[];
+}
+
+export interface ImpactPathStep {
+  from_node_id: string;
+  from_label: string;
+  from_file_path: string;
+  to_node_id: string;
+  to_label: string;
+  to_file_path: string;
+  dependency_type: DependencyType;
+  confidence: DependencyConfidence;
+  evidence_lines: number[];
+  explanation: string;
+}
+
+export interface ImpactedComponent {
+  node: GraphNode;
+  impact_level: string;
+  depth: number;
+  confidence: DependencyConfidence;
+  reason: string;
+  evidence_lines: number[];
+  dependency_path: ImpactPathStep[];
+}
+
+export interface ImpactSummaryStats {
+  direct_dependents_count: number;
+  indirect_impacts_count: number;
+  related_tests_count: number;
+  outgoing_dependencies_count: number;
+  affected_modules_count: number;
+  cycles_detected: number;
+  max_depth_reached: number;
+  truncated: boolean;
+}
+
+export interface ImpactReportResponse {
+  repository_id: string;
+  version_id: string;
+  commit_sha: string;
+  target_node: GraphNode;
+  target_symbol: SymbolSummary | null;
+  summary: ImpactSummaryStats;
+  direct_dependents: ImpactedComponent[];
+  indirect_impacts: ImpactedComponent[];
+  related_tests: ImpactedComponent[];
+  outgoing_dependencies: ConnectedEdge[];
+  affected_modules: string[];
+  limitations: string[];
+}
+
+export interface ImpactPathsResponse {
+  repository_id: string;
+  version_id: string;
+  target_node_id: string;
+  affected_node_id: string;
+  paths: ImpactPathStep[][];
+}
+
+export interface ComponentOption {
+  node_id: string;
+  file_path: string;
+  label: string;
+  node_type: string;
+  language: string;
+  symbols: SymbolSummary[];
+}
+
+export interface RepositoryComponentsResponse {
+  repository_id: string;
+  version_id: string;
+  commit_sha: string;
+  components: ComponentOption[];
+}
