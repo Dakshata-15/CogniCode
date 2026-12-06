@@ -6,10 +6,10 @@ import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
-from app.embeddings.openai_embedder import (
+from app.embeddings.base import (
     EmbeddingConfigError,
     EmbeddingGenerationError,
-    OpenAIEmbeddingClient,
+    EmbeddingProvider,
 )
 from app.retrieval.bm25_retriever import search_bm25
 from app.retrieval.types import RetrievedChunk
@@ -116,7 +116,7 @@ async def search_hybrid_rrf(
     bm25_weight: float = 1.0,
     vector_weight: float = 1.0,
     settings: Settings | None = None,
-    embedder: OpenAIEmbeddingClient | None = None,
+    embedder: EmbeddingProvider | None = None,
     allow_bm25_fallback: bool = True,
 ) -> HybridSearchOutcome:
     """Run independent BM25 + pgvector searches and combine them via Reciprocal Rank Fusion."""

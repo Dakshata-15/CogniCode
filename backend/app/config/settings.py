@@ -65,10 +65,14 @@ class Settings(BaseSettings):
 
     # AI / Retrieval
     llm_provider: str = "openai"
+    embedding_provider: str = "auto"  # "auto" | "openai" | "gemini"
     openai_api_key: str = ""
     openai_base_url: str | None = None
     openai_embedding_model: str = "text-embedding-3-small"
     openai_chat_model: str = "gpt-4o-mini"
+    gemini_api_key: str = ""
+    gemini_embedding_model: str = "gemini-embedding-001"
+    gemini_embedding_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
     embedding_dimensions: int = 1536
     enable_reranker: bool = False
 
@@ -87,6 +91,38 @@ class Settings(BaseSettings):
     @property
     def openai_configured(self) -> bool:
         return _is_real_secret(self.openai_api_key)
+
+    @property
+    def resolved_embedding_provider(self) -> str:
+        mode = self.embedding_provider.strip().lower()
+        if mode in {"openai", "gemini"}:
+            return mode
+        if mode != "auto":
+            return mode
+        if _is_real_secret(self.gemini_api_key):
+            return "gemini"
+        base = (self.openai_base_url or "").strip().lower()
+        if "generativelanguage.googleapis.com" in base:
+            return "gemini"
+        if self.openai_api_key.strip().startswith("AIza"):
+            return "gemini"
+        return "openai"
+
+    @property
+    def resolved_embedding_model(self) -> str:
+        if self.resolved_embedding_provider == "gemini":
+            raw = self.gemini_embedding_model.strip()
+            return raw.removeprefix("models/") or "gemini-embedding-001"
+        return self.openai_embedding_model.strip()
+
+    @property
+    def embedding_configured(self) -> bool:
+        provider = self.resolved_embedding_provider
+        if provider == "gemini":
+            return _is_real_secret(self.gemini_api_key) or _is_real_secret(self.openai_api_key)
+        if provider == "openai":
+            return _is_real_secret(self.openai_api_key)
+        return False
 
     @property
     def github_token_configured(self) -> bool:

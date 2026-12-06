@@ -228,11 +228,11 @@ async def run_ingestion_job(
                 await db.commit()
                 invalidate_bm25_cache(version.id)
 
-                # Optional Stage 5: Vector embeddings when OpenAI API key is configured
+                # Optional Stage 5: Vector embeddings when an embedding provider key is configured
                 embeddings_status = "skipped_missing_api_key"
                 chunks_embedded = 0
                 embeddings_reused = 0
-                if cfg.openai_configured and chunk_count > 0:
+                if cfg.embedding_configured and chunk_count > 0:
                     version.status = VersionStatus.EMBEDDING
                     version.progress_pct = 90
                     await db.commit()

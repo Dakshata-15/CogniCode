@@ -6,7 +6,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
-from app.embeddings.openai_embedder import OpenAIEmbeddingClient
+from app.embeddings.base import EmbeddingProvider
+from app.embeddings.openai_embedder import get_embedding_client
 from app.models.repository import CodeChunk, Embedding
 from app.retrieval.types import RetrievedChunk
 
@@ -74,9 +75,9 @@ async def search_vector(
     db: AsyncSession,
     top_k: int = 10,
     settings: Settings | None = None,
-    embedder: OpenAIEmbeddingClient | None = None,
+    embedder: EmbeddingProvider | None = None,
 ) -> list[RetrievedChunk]:
-    """Embed query with OpenAI and run pgvector cosine similarity search."""
+    """Embed query with the configured embedding provider and run pgvector cosine search."""
     cfg = settings or get_settings()
     embedded_count = await count_version_embeddings(version_id, db)
     if embedded_count == 0:
@@ -84,12 +85,15 @@ async def search_vector(
             "No vector embeddings exist for this repository snapshot yet. Generate embeddings first."
         )
 
-    client = embedder or OpenAIEmbeddingClient(cfg)
-    vectors = await client.embed_texts([query])
+    client = embedder or get_embedding_client(cfg)
+    if hasattr(client, "embed_query"):
+        query_vec = await client.embed_query(query)
+    else:
+        query_vec = (await client.embed_texts([query]))[0]
     return await search_vector_by_embedding(
         repository_id=repository_id,
         version_id=version_id,
-        query_vector=vectors[0],
+        query_vector=query_vec,
         db=db,
         top_k=top_k,
     )

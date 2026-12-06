@@ -65,8 +65,11 @@ async def main() -> None:
             {
                 "mode": r.retrieval_mode.value,
                 "recall_at_5": r.recall_at_5,
+                "recall_at_10": r.config_json.get("recall_at_10"),
                 "mrr": r.mrr,
                 "retrieval_latency_ms": r.retrieval_latency_ms,
+                "embedding_provider": r.config_json.get("embedding_provider"),
+                "embedding_model": r.config_json.get("embedding_model"),
             }
             for r in outcome.results
         ],

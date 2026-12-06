@@ -1,8 +1,6 @@
-"""OpenAI embedding client with batching, rate-limit backoff, dimension validation, and hash reuse."""
+"""OpenAI embedding client, provider factory, and repository-snapshot embedding orchestration."""
 
 import asyncio
-from dataclasses import dataclass
-import hashlib
 import logging
 import uuid
 
@@ -11,54 +9,29 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
+from app.embeddings.base import (
+    EmbeddingBatchSummary,
+    EmbeddingConfigError,
+    EmbeddingGenerationError,
+    EmbeddingProvider,
+    compute_chunk_content_hash,
+    format_chunk_for_embedding,
+    redact_secret_text,
+)
+from app.embeddings.gemini_embedder import GeminiEmbeddingClient
 from app.models.repository import CodeChunk, Embedding, RepositoryVersion
 
 logger = logging.getLogger(__name__)
 
 
-class EmbeddingConfigError(RuntimeError):
-    """Raised when OpenAI embedding configuration is missing or invalid."""
-
-
-class EmbeddingGenerationError(RuntimeError):
-    """Raised when OpenAI embedding generation fails after retries."""
-
-
-@dataclass(frozen=True, slots=True)
-class EmbeddingBatchSummary:
-    total_chunks: int
-    reused_from_cache: int
-    newly_embedded: int
-    model_name: str
-
-
-def compute_chunk_content_hash(
-    file_path: str,
-    symbol_name: str | None,
-    content: str,
-) -> str:
-    """Compute a deterministic SHA-256 digest for deduplicating unchanged chunk embeddings."""
-    payload = f"{file_path}\n{symbol_name or ''}\n{content}"
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
-
-def format_chunk_for_embedding(chunk: CodeChunk) -> str:
-    """Format chunk metadata + source code into an embedding-ready document."""
-    header = (
-        f"File: {chunk.file_path}\n"
-        f"Language: {chunk.language}\n"
-        f"Symbol: {chunk.symbol_name or 'module'}\n"
-        f"Type: {chunk.chunk_type}\n"
-        f"Lines: {chunk.start_line}-{chunk.end_line}\n"
-    )
-    return f"{header}\n{chunk.content}"
-
-
 class OpenAIEmbeddingClient:
-    """Thin async OpenAI embeddings wrapper with retry & exact dimension enforcement."""
+    """Thin async OpenAI embeddings wrapper with retry, secret redaction, and dimension enforcement."""
+
+    provider_name = "openai"
 
     def __init__(self, settings: Settings | None = None, client: AsyncOpenAI | None = None) -> None:
         self.settings = settings or get_settings()
+        self.model_name = self.settings.openai_embedding_model.strip() or "text-embedding-3-small"
         if client is not None:
             self._client = client
         else:
@@ -66,14 +39,19 @@ class OpenAIEmbeddingClient:
                 raise EmbeddingConfigError(
                     "OPENAI_API_KEY is not configured. Set a valid key in backend/.env to enable vector embeddings."
                 )
-            self._client = AsyncOpenAI(api_key=self.settings.openai_api_key)
+            self._client = AsyncOpenAI(api_key=self.settings.openai_api_key.strip())
+
+    async def embed_query(self, query: str, max_retries: int = 3) -> list[float]:
+        """Embed a single retrieval search query."""
+        vectors = await self.embed_texts([query], max_retries=max_retries)
+        return vectors[0]
 
     async def embed_texts(
         self,
         texts: list[str],
         max_retries: int = 3,
     ) -> list[list[float]]:
-        """Embed a batch of strings with exponential backoff and 1536-dim validation."""
+        """Embed a batch of strings with exponential backoff and dimension validation."""
         if not texts:
             return []
 
@@ -81,10 +59,10 @@ class OpenAIEmbeddingClient:
         for attempt in range(max_retries + 1):
             try:
                 kwargs = {
-                    "model": self.settings.openai_embedding_model,
+                    "model": self.model_name,
                     "input": texts,
                 }
-                if self.settings.openai_embedding_model.startswith("text-embedding-3"):
+                if self.model_name.startswith("text-embedding-3"):
                     kwargs["dimensions"] = self.settings.embedding_dimensions
                 resp = await self._client.embeddings.create(**kwargs)
                 vectors = [list(item.embedding) for item in sorted(resp.data, key=lambda d: d.index)]
@@ -102,6 +80,11 @@ class OpenAIEmbeddingClient:
             except (RateLimitError, APITimeoutError, APIConnectionError) as exc:
                 last_exc = exc
             except APIStatusError as exc:
+                detail = redact_secret_text(str(exc), self.settings.openai_api_key)
+                if exc.status_code in {401, 403}:
+                    raise EmbeddingConfigError(
+                        f"OpenAI embeddings authentication error (HTTP {exc.status_code}): {detail[:200]}"
+                    ) from exc
                 if exc.status_code < 500 and exc.status_code != 429:
                     raise EmbeddingGenerationError(
                         f"OpenAI embeddings API error (HTTP {exc.status_code})."
@@ -116,17 +99,31 @@ class OpenAIEmbeddingClient:
         ) from last_exc
 
 
+def get_embedding_client(settings: Settings | None = None) -> EmbeddingProvider:
+    """Instantiate the configured embedding provider client (OpenAI or Google Gemini)."""
+    cfg = settings or get_settings()
+    provider = cfg.resolved_embedding_provider
+    if provider == "gemini":
+        return GeminiEmbeddingClient(settings=cfg)
+    if provider == "openai":
+        return OpenAIEmbeddingClient(settings=cfg)
+    raise EmbeddingConfigError(
+        f"Unsupported EMBEDDING_PROVIDER '{cfg.embedding_provider}'. Expected 'auto', 'openai', or 'gemini'."
+    )
+
+
 async def generate_embeddings_for_version(
     version_id: uuid.UUID,
     db: AsyncSession,
     settings: Settings | None = None,
-    embedder: OpenAIEmbeddingClient | None = None,
-    batch_size: int = 64,
+    embedder: EmbeddingProvider | None = None,
+    batch_size: int = 16,
     commit: bool = True,
 ) -> EmbeddingBatchSummary:
     """Generate and persist pgvector embeddings for chunks lacking an embedding, reusing unchanged hashes."""
     cfg = settings or get_settings()
-    client = embedder or OpenAIEmbeddingClient(cfg)
+    client = embedder or get_embedding_client(cfg)
+    model_name = getattr(client, "model_name", None) or cfg.resolved_embedding_model
 
     chunks = list(
         (
@@ -142,7 +139,7 @@ async def generate_embeddings_for_version(
             total_chunks=0,
             reused_from_cache=0,
             newly_embedded=0,
-            model_name=cfg.openai_embedding_model,
+            model_name=model_name,
         )
 
     existing_chunk_ids = set(
@@ -167,7 +164,7 @@ async def generate_embeddings_for_version(
             total_chunks=len(chunks),
             reused_from_cache=len(chunks),
             newly_embedded=0,
-            model_name=cfg.openai_embedding_model,
+            model_name=model_name,
         )
 
     # Reuse embeddings from prior snapshots of the same repository sharing content_hash + model_name
@@ -183,7 +180,7 @@ async def generate_embeddings_for_version(
             .join(RepositoryVersion, RepositoryVersion.id == CodeChunk.version_id)
             .where(
                 CodeChunk.content_hash.in_(needed_hashes),
-                Embedding.model_name == cfg.openai_embedding_model,
+                Embedding.model_name == model_name,
             )
         )
         if cur_repo_id is not None:
@@ -202,13 +199,16 @@ async def generate_embeddings_for_version(
                 Embedding(
                     chunk_id=ch.id,
                     version_id=version_id,
-                    model_name=cfg.openai_embedding_model,
+                    model_name=model_name,
                     embedding=cached,
                 )
             )
             reused_count += 1
         else:
             to_embed.append(ch)
+
+    if commit and reused_count > 0:
+        await db.commit()
 
     newly_embedded = 0
     for start in range(0, len(to_embed), batch_size):
@@ -220,19 +220,19 @@ async def generate_embeddings_for_version(
                 Embedding(
                     chunk_id=ch.id,
                     version_id=version_id,
-                    model_name=cfg.openai_embedding_model,
+                    model_name=model_name,
                     embedding=vec,
                 )
             )
             newly_embedded += 1
+        if commit:
+            await db.commit()
 
-    if commit:
-        await db.commit()
-    else:
+    if not commit:
         await db.flush()
     return EmbeddingBatchSummary(
         total_chunks=len(chunks),
         reused_from_cache=reused_count + len(existing_chunk_ids),
         newly_embedded=newly_embedded,
-        model_name=cfg.openai_embedding_model,
+        model_name=model_name,
     )

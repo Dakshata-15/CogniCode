@@ -18,11 +18,14 @@ POSTGRES_PASSWORD=replace-with-strong-password
 POSTGRES_DB=cognicode
 
 CORS_ORIGINS=["https://your-cognicode-domain.example"]
+EMBEDDING_PROVIDER=auto
 OPENAI_API_KEY=replace-with-api-key
 # Optional for OpenAI-compatible providers (e.g., Gemini):
 # OPENAI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
 OPENAI_CHAT_MODEL=gpt-4o-mini
 OPENAI_EMBEDDING_MODEL=text-embedding-3-small
+GEMINI_API_KEY=
+GEMINI_EMBEDDING_MODEL=gemini-embedding-001
 
 # Optional GitHub features:
 GITHUB_TOKEN=

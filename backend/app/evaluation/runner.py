@@ -113,11 +113,11 @@ async def run_retrieval_benchmark(
 
     for mode in modes:
         if mode in {RetrievalMode.VECTOR, RetrievalMode.HYBRID_RRF, RetrievalMode.HYBRID_RERANK}:
-            if not cfg.openai_configured:
+            if not cfg.embedding_configured:
                 skipped.append(
                     SkippedBenchmarkMode(
                         mode=mode,
-                        reason="OPENAI_API_KEY is not configured; skipping live vector evaluation instead of fabricating scores.",
+                        reason="Embedding provider API key is not configured; skipping live vector evaluation instead of fabricating scores.",
                     )
                 )
                 continue
@@ -228,6 +228,8 @@ async def run_retrieval_benchmark(
                 "rrf_k": rrf_k,
                 "questions_count": len(per_question),
                 "recall_at_10": avg_recall_10,
+                "embedding_provider": cfg.resolved_embedding_provider,
+                "embedding_model": cfg.resolved_embedding_model,
             },
             recall_at_5=avg_recall,
             mrr=avg_mrr,

@@ -43,9 +43,14 @@ from app.rag.llm_provider import get_llm_provider
 from app.rag.prompt_builder import ProposedCitation, ProposedClaim, StructuredRAGResponse
 from app.rag.service import answer_repository_question
 from app.retrieval.bm25_retriever import invalidate_bm25_cache, search_bm25
-from app.retrieval.hybrid_rrf import fuse_reciprocal_rank
+from app.retrieval.hybrid_rrf import fuse_reciprocal_rank, search_hybrid_rrf
 from app.retrieval.types import RetrievedChunk
-from app.retrieval.vector_retriever import count_version_embeddings, search_vector_by_embedding
+from app.retrieval.vector_retriever import (
+    VectorUnavailableError,
+    count_version_embeddings,
+    search_vector,
+    search_vector_by_embedding,
+)
 from app.sync import service as sync_service
 from app.verification.citation_verifier import verify_rag_response
 
@@ -179,6 +184,86 @@ async def evaluate_live_petclinic_retrieval(
     embeddings_count = await count_version_embeddings(version.id, db)
     warm_latencies = latencies[1:] if len(latencies) > 1 else latencies
 
+    cfg = get_settings()
+    live_modes: dict[str, Any] = {}
+    if embeddings_count > 0 and cfg.embedding_configured:
+        for mode_name in ("vector", "hybrid_rrf"):
+            m_r5: list[float] = []
+            m_r10: list[float] = []
+            m_rrs: list[float] = []
+            m_lats: list[float] = []
+            m_misses: list[dict[str, Any]] = []
+            mode_error: str | None = None
+
+            for q in questions:
+                t0 = time.perf_counter()
+                try:
+                    if mode_name == "vector":
+                        hits = await search_vector(
+                            repository_id=repo.id,
+                            version_id=version.id,
+                            query=q.question,
+                            db=db,
+                            top_k=10,
+                            settings=cfg,
+                        )
+                    else:
+                        outcome = await search_hybrid_rrf(
+                            repository_id=repo.id,
+                            version_id=version.id,
+                            query=q.question,
+                            db=db,
+                            top_k=10,
+                            candidate_k=20,
+                            rrf_k=60,
+                            settings=cfg,
+                            allow_bm25_fallback=False,
+                        )
+                        hits = outcome.results
+                except Exception as exc:  # noqa: BLE001
+                    mode_error = str(exc)[:300]
+                    break
+
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                retrieved_files = [h.file_path for h in hits]
+                r5 = compute_recall_at_k(retrieved_files, q.ground_truth_files, k=5)
+                r10 = compute_recall_at_k(retrieved_files, q.ground_truth_files, k=10)
+                rr = compute_reciprocal_rank(retrieved_files, q.ground_truth_files)
+
+                m_r5.append(r5)
+                m_r10.append(r10)
+                m_rrs.append(rr)
+                m_lats.append(elapsed_ms)
+                if r5 < 1.0:
+                    m_misses.append(
+                        {
+                            "question": q.question,
+                            "ground_truth_files": q.ground_truth_files,
+                            "top_5_files": deduplicated_file_ranking(retrieved_files)[:5],
+                            "recall_at_5": round(r5, 4),
+                            "recall_at_10": round(r10, 4),
+                        }
+                    )
+
+            if mode_error is not None:
+                live_modes[mode_name] = {"status": "ERROR", "reason": mode_error}
+            else:
+                live_modes[mode_name] = {
+                    "status": "MEASURED",
+                    "recall_at_5": round(sum(m_r5) / len(m_r5), 4),
+                    "recall_at_10": round(sum(m_r10) / len(m_r10), 4),
+                    "mrr": round(sum(m_rrs) / len(m_rrs), 4),
+                    "avg_latency_ms": round(sum(m_lats) / len(m_lats), 2),
+                    "p95_latency_ms": _percentile(m_lats, 95),
+                    "misses_count": len(m_misses),
+                    "misses": m_misses[:5],
+                }
+    else:
+        live_modes["status"] = "UNAVAILABLE"
+        live_modes["reason"] = (
+            "Snapshot has 0 stored pgvector embeddings or no embedding provider key configured."
+        )
+
     return {
         "status": "MEASURED",
         "kind": "LIVE_REPOSITORY",
@@ -186,6 +271,8 @@ async def evaluate_live_petclinic_retrieval(
         "commit_sha": version.commit_sha,
         "questions_count": len(questions),
         "embeddings_count": embeddings_count,
+        "embedding_provider": cfg.resolved_embedding_provider if embeddings_count > 0 else None,
+        "embedding_model": cfg.resolved_embedding_model if embeddings_count > 0 else None,
         "bm25": {
             "recall_at_5": round(sum(recalls_5) / len(recalls_5), 4),
             "recall_at_10": round(sum(recalls_10) / len(recalls_10), 4),
@@ -197,17 +284,7 @@ async def evaluate_live_petclinic_retrieval(
             "misses_count": len(misses),
             "misses": misses[:5],
         },
-        "vector_and_hybrid_live": {
-            "status": "MEASURED" if embeddings_count > 0 else "UNAVAILABLE",
-            "reason": (
-                None
-                if embeddings_count > 0
-                else (
-                    "Snapshot has 0 stored pgvector embeddings (configured OPENAI_BASE_URL "
-                    "uses Gemini OpenAI-compatible chat completions without OpenAI embedding vectors)."
-                )
-            ),
-        },
+        "vector_and_hybrid_live": live_modes,
     }
 
 

@@ -55,43 +55,46 @@ See [Architecture Guide](docs/architecture.md) for the complete system design an
 
 ## Measured Evaluation & Performance Results
 
-All results below were measured directly by running [`benchmark/run_phase8_eval.py`](benchmark/run_phase8_eval.py) against live PostgreSQL 16 + `pgvector` and saved to [`benchmark/results/phase8-evaluation.json`](benchmark/results/phase8-evaluation.json). Where live vector embeddings are absent, this is reported explicitly without fabrication.
+All results below were measured directly against live PostgreSQL 16 + `pgvector` via [`benchmark/evaluation.py`](benchmark/evaluation.py) (saved in [`live-gemini-3modes.json`](benchmark/results/live-gemini-3modes.json)) and [`benchmark/run_phase8_eval.py`](benchmark/run_phase8_eval.py) (saved in [`phase8-evaluation.json`](benchmark/results/phase8-evaluation.json)). Controlled synthetic-vector fixture runs are reported separately from live repository runs.
 
 ### 1. Retrieval Quality & Latency
 
 | Evaluation Scope | Mode | Recall@5 | Recall@10 | MRR | Latency | Status |
 |---|---|---:|---:|---:|---:|---|
-| **Live `spring-projects/spring-petclinic`** (`119` files, `531` chunks, `22` verified questions) | `BM25` | `0.8636` | `0.9091` | `0.7254` | `163.13 ms` cold / `2.70 ms` warm avg (`3.80 ms` p95) | Measured |
-| **Live `spring-projects/spring-petclinic`** | `Vector` / `Hybrid RRF` | — | — | — | — | Unavailable (`0` embeddings stored; Gemini chat endpoint used without OpenAI vector model) |
-| **Controlled 8-file Fixture** (`6` mixed lexical & paraphrase queries, synthetic `1536`-d basis vectors) | `BM25` | `0.8333` | `0.8333` | `0.8333` | `2.05 ms` avg | Measured |
-| **Controlled 8-file Fixture** | `Vector` (`pgvector`) | `0.6667` | `1.0000` | `0.7113` | `6.82 ms` avg | Measured |
-| **Controlled 8-file Fixture** | `Hybrid RRF` (`k=60`) | **`1.0000`** | **`1.0000`** | **`0.9167`** | `3.02 ms` avg | Measured |
+| **Live `spring-projects/spring-petclinic`** (`119` files, `531` chunks, `531` `gemini-embedding-001` vectors, `22` verified questions) | `BM25` | `0.8636` | `0.9091` | `0.7254` | `197.83 ms` cold / `2.97 ms` warm avg (`3.88 ms` p95) | Measured (Live) |
+| **Live `spring-projects/spring-petclinic`** | `Vector` (`pgvector` + `gemini-embedding-001` `1536`-d) | **`0.9773`** | `0.9773` | **`0.9659`** | `1245.48 ms` avg (`1430.48 ms` p95) | Measured (Live) |
+| **Live `spring-projects/spring-petclinic`** | `Hybrid RRF` (`k=60`) | `0.9545` | **`1.0000`** | `0.9255` | `1291.90 ms` avg (`1534.78 ms` p95) | Measured (Live) |
+| **Controlled 8-File Fixture** (`6` mixed lexical & paraphrase queries, synthetic `1536`-d basis vectors) | `BM25` | `0.8333` | `0.8333` | `0.8333` | `1.99 ms` avg | Measured (Controlled Fixture) |
+| **Controlled 8-File Fixture** | `Vector` (`pgvector`) | `0.6667` | `1.0000` | `0.7113` | `7.16 ms` avg | Measured (Controlled Fixture) |
+| **Controlled 8-File Fixture** | `Hybrid RRF` (`k=60`) | **`1.0000`** | **`1.0000`** | **`0.8889`** | `4.03 ms` avg | Measured (Controlled Fixture) |
+
+*(Standalone [`live-gemini-3modes.json`](benchmark/results/live-gemini-3modes.json) benchmark run recorded identical `Recall@5`/`Recall@10`/`MRR` with `11.23 ms` BM25, `1262.01 ms` Vector, and `1221.65 ms` Hybrid RRF average latency.)*
 
 ### 2. Citation Verification & Abstention
 
 - **Deterministic Verifier (`4/4` adversarial cases):** Valid citations accepted (`1/1`), fabricated/out-of-bounds/unrelated citations rejected (`3/3`, `100%` rejection rate), missing-evidence abstention verified, ungrounded claims blocked.
-- **Live Gemini (`gemini-2.5-flash`) Probes on `spring-petclinic` (`4` probes):**
-  - Answerable citation validity rate: `1.0000` (`3/3` verified citations, `0` rejected on answered probe; average RAG latency `2578.45 ms`).
-  - False-premise abstention: `2/2` unanswerable out-of-scope questions correctly abstained (`INSUFFICIENT_EVIDENCE`). Overall `3/4` probe expectation match (`0.75` — on `"What fields are defined on the Owner entity"`, the verifier conservatively returned `INSUFFICIENT_EVIDENCE` when top-8 BM25 chunks lacked `Owner.java` field declarations).
+- **Live Gemini (`gemini-2.5-flash` + live `Hybrid RRF` on `spring-petclinic`, `4` probes):**
+  - Answerable citation validity rate: **`1.0000`** (`7/7` verified citations across both Petclinic questions, `0` rejected; average RAG latency `3927.59 ms`).
+  - Abstention accuracy: **`1.0000`** (`4/4` probes matched expected behavior — both answerable questions returned `VERIFIED` and both out-of-scope probes returned `INSUFFICIENT_EVIDENCE`).
 
 ### 3. Architecture Graph & Change Impact Analysis (Live `spring-petclinic`)
 
 - **Architecture Graph (`51` code nodes, `121` deduplicated edges, `12` modules):**
-  - Load latency: `64.54 ms` cold (full graph) / `42.86 ms` filtered default view (`25` nodes, `50` edges).
+  - Load latency: `85.66 ms` cold (full graph) / `38.97 ms` filtered default view (`25` nodes, `50` edges).
   - Structural role classification accuracy: **`100%` (`8/8` checked components)** (`CONTROLLER`, `REPOSITORY`, `ENTITY`, `TEST`).
   - Expected Spring dependency edge recall: **`100%` (`7/7` checked edges)**.
 - **Change Impact Analysis (`Owner.java` & `OwnerRepository.java`):**
-  - `Owner.java` traversal latency: `34.19 ms` (`4` direct dependents, `6` related tests, `17` cycles handled safely via visited tracking, `100%` expected dependent recall).
-  - `OwnerRepository.java` traversal latency: `31.84 ms` (`3` direct dependents).
+  - `Owner.java` traversal latency: `47.12 ms` (`4` direct dependents, `6` related tests, `17` cycles handled safely via visited tracking, `100%` expected dependent recall).
+  - `OwnerRepository.java` traversal latency: `43.77 ms` (`3` direct dependents).
 
 ### 4. Ingestion, Incremental Sync & API Concurrency
 
 - **Controlled 48-File Local Git Repository (`C1 -> C2`: +1 added, 1 modified, 1 deleted, 46 unchanged):**
-  - Full ingestion time: `1701.07 ms` | Incremental sync time: `1900.09 ms` (both include local Git clone overhead `~1s`).
+  - Full ingestion time: `1469.05 ms` | Incremental sync time: `1596.86 ms` (both include local Git clone overhead `~1s`).
   - **AST Re-parsing Avoided:** `46/48` files reused (**`95.8%` parsing skipped**), `2` files reprocessed, `0` stale deleted files left in active snapshot.
 - **Database Health & 10-Way Concurrent API Requests (ASGI against live PostgreSQL):**
-  - Health probe latency: `11.01 ms` (`pgvector` enabled).
-  - `10/10` concurrent requests (`health`, `architecture`, `explorer/search`, `search/bm25`) returned `HTTP 200` in `276.76 ms` batch wall time (`191.28 ms` p50, `275.44 ms` p95/max).
+  - Health probe latency: `12.54 ms` (`pgvector` enabled).
+  - `10/10` concurrent requests (`health`, `architecture`, `explorer/search`, `search/bm25`) returned `HTTP 200` in `343.84 ms` batch wall time (`237.45 ms` p50, `342.71 ms` p95/max).
 
 ---
 
@@ -136,7 +139,7 @@ A full-stack containerized deployment stack is provided via [`docker-compose.pro
 
 ## Known Limitations
 
-- **Live Embeddings with Gemini Endpoint:** When `OPENAI_BASE_URL` points to Gemini's OpenAI-compatible endpoint (`openai_embedding_model=text-embedding-3-small`), embedding generation is skipped unless an OpenAI embedding key/endpoint is configured; retrieval automatically falls back to BM25.
+- **Embedding Rate Limits on Free Tier:** Google Gemini Free Tier embedding quotas (`100` items/min and `30,000` tokens/min for `gemini-embedding-001`) are handled automatically via `<=20`-item / `20,000`-char batch slicing, `RetryInfo.retryDelay` backoff, and per-batch persistence with content-hash caching, so initial embedding of large repositories may take several minutes across quota windows.
 - **Static Impact Analysis Scope:** Dependency extraction and reverse-dependency BFS operate statically on Tree-sitter ASTs (Python, Java/Spring, JS/TS); dynamic runtime wiring, reflection, and cross-service message queues are outside static scope.
 - **Test Sandbox External Services:** Repositories whose integration test suites require Docker-in-Docker (e.g., Spring Boot Docker Compose Postgres integration tests) fail inside nested sandboxes when Docker daemon access is absent (`postgres` Spring integration tests require disabling or providing a live DB host).
 - **MCP Live Execution Requires Token:** GitHub write execution via MCP remains dry-run / approval-gated unless `GITHUB_TOKEN` (and optional stdio/HTTP MCP server configuration) is supplied.

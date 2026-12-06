@@ -13,10 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
 from app.database.session import AsyncSessionLocal
+from app.embeddings.base import EmbeddingConfigError, EmbeddingGenerationError, EmbeddingProvider
 from app.embeddings.openai_embedder import (
-    EmbeddingConfigError,
-    EmbeddingGenerationError,
-    OpenAIEmbeddingClient,
     compute_chunk_content_hash,
     generate_embeddings_for_version,
 )
@@ -315,7 +313,7 @@ async def run_incremental_sync_job(
     settings: Settings | None = None,
     clone_url_override: str | None = None,
     force: bool = False,
-    embedder: OpenAIEmbeddingClient | None = None,
+    embedder: EmbeddingProvider | None = None,
     http_client: httpx.AsyncClient | None = None,
 ) -> None:
     """Execute transaction-safe incremental sync: clone, diff, reparse changed files only, reuse chunks/embeddings."""
@@ -339,7 +337,7 @@ async def _execute_incremental_sync_locked(
     cfg: Settings,
     clone_url_override: str | None = None,
     force: bool = False,
-    embedder: OpenAIEmbeddingClient | None = None,
+    embedder: EmbeddingProvider | None = None,
     http_client: httpx.AsyncClient | None = None,
 ) -> None:
     async with AsyncSessionLocal() as db:
@@ -817,6 +815,9 @@ async def _execute_incremental_sync_locked(
                 # Reuse cached embeddings for unchanged content hashes in modified files too (scoped to this repository)
                 if created_chunks:
                     needed_hashes = {c.content_hash for c in created_chunks if c.content_hash}
+                    active_embed_model = (
+                        getattr(embedder, "model_name", None) or cfg.resolved_embedding_model
+                    )
                     if needed_hashes:
                         cached_rows = (
                             await db.execute(
@@ -826,7 +827,7 @@ async def _execute_incremental_sync_locked(
                                 .where(
                                     RepositoryVersion.repository_id == repo.id,
                                     CodeChunk.content_hash.in_(needed_hashes),
-                                    Embedding.model_name == cfg.openai_embedding_model,
+                                    Embedding.model_name == active_embed_model,
                                 )
                             )
                         ).all()
@@ -848,10 +849,10 @@ async def _execute_incremental_sync_locked(
                                 embeddings_reused += 1
                         await db.flush()
 
-                # Generate embeddings for genuinely new/modified chunks if OpenAI or injected embedder is ready
+                # Generate embeddings for genuinely new/modified chunks if embedding provider or injected embedder is ready
                 embeddings_status = "skipped_missing_api_key"
                 chunks_embedded = 0
-                if (cfg.openai_configured or embedder is not None) and chunks_created > 0:
+                if (cfg.embedding_configured or embedder is not None) and chunks_created > 0:
                     try:
                         async with db.begin_nested():
                             emb_summary = await generate_embeddings_for_version(

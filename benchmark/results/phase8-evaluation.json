@@ -1,20 +1,22 @@
 {
-  "generated_at": "2026-12-06T11:43:21.642238+00:00",
+  "generated_at": "2026-12-06T12:23:33.476792+00:00",
   "live_petclinic_retrieval": {
     "status": "MEASURED",
     "kind": "LIVE_REPOSITORY",
     "repository": "spring-projects/spring-petclinic",
     "commit_sha": "1a87d2987d2cb7bd4247859db286b068cad1c40c",
     "questions_count": 22,
-    "embeddings_count": 0,
+    "embeddings_count": 531,
+    "embedding_provider": "gemini",
+    "embedding_model": "gemini-embedding-001",
     "bm25": {
       "recall_at_5": 0.8636,
       "recall_at_10": 0.9091,
       "mrr": 0.7254,
-      "cold_first_query_ms": 163.13,
-      "warm_avg_latency_ms": 2.7,
-      "warm_p95_latency_ms": 3.8,
-      "avg_latency_ms": 9.99,
+      "cold_first_query_ms": 197.83,
+      "warm_avg_latency_ms": 2.97,
+      "warm_p95_latency_ms": 3.88,
+      "avg_latency_ms": 11.83,
       "misses_count": 3,
       "misses": [
         {
@@ -65,8 +67,58 @@
       ]
     },
     "vector_and_hybrid_live": {
-      "status": "UNAVAILABLE",
-      "reason": "Snapshot has 0 stored pgvector embeddings (configured OPENAI_BASE_URL uses Gemini OpenAI-compatible chat completions without OpenAI embedding vectors)."
+      "vector": {
+        "status": "MEASURED",
+        "recall_at_5": 0.9773,
+        "recall_at_10": 0.9773,
+        "mrr": 0.9659,
+        "avg_latency_ms": 1245.48,
+        "p95_latency_ms": 1430.48,
+        "misses_count": 1,
+        "misses": [
+          {
+            "question": "How are PetType strings converted to PetType entities for Spring MVC forms?",
+            "ground_truth_files": [
+              "src/main/java/org/springframework/samples/petclinic/owner/PetTypeFormatter.java",
+              "src/main/java/org/springframework/samples/petclinic/owner/PetTypeRepository.java"
+            ],
+            "top_5_files": [
+              "src/main/java/org/springframework/samples/petclinic/owner/PetTypeFormatter.java",
+              "src/main/java/org/springframework/samples/petclinic/owner/PetController.java",
+              "src/main/java/org/springframework/samples/petclinic/owner/PetType.java",
+              "src/test/java/org/springframework/samples/petclinic/owner/PetTypeFormatterTests.java"
+            ],
+            "recall_at_5": 0.5,
+            "recall_at_10": 0.5
+          }
+        ]
+      },
+      "hybrid_rrf": {
+        "status": "MEASURED",
+        "recall_at_5": 0.9545,
+        "recall_at_10": 1.0,
+        "mrr": 0.9255,
+        "avg_latency_ms": 1291.9,
+        "p95_latency_ms": 1534.78,
+        "misses_count": 1,
+        "misses": [
+          {
+            "question": "How are veterinary visits recorded for a specific owner and pet?",
+            "ground_truth_files": [
+              "src/main/java/org/springframework/samples/petclinic/owner/VisitController.java"
+            ],
+            "top_5_files": [
+              "src/main/resources/templates/owners/ownerDetails.html",
+              "src/test/java/org/springframework/samples/petclinic/service/ClinicServiceTests.java",
+              "src/main/java/org/springframework/samples/petclinic/owner/PetTypeFormatter.java",
+              "src/main/java/org/springframework/samples/petclinic/owner/Pet.java",
+              "gradlew"
+            ],
+            "recall_at_5": 0.0,
+            "recall_at_10": 1.0
+          }
+        ]
+      }
     }
   },
   "controlled_hybrid_comparison": {
@@ -80,19 +132,19 @@
         "recall_at_5": 0.8333,
         "recall_at_10": 0.8333,
         "mrr": 0.8333,
-        "avg_latency_ms": 2.05
+        "avg_latency_ms": 1.99
       },
       "vector": {
         "recall_at_5": 0.6667,
         "recall_at_10": 1.0,
         "mrr": 0.7113,
-        "avg_latency_ms": 6.82
+        "avg_latency_ms": 7.16
       },
       "hybrid_rrf": {
         "recall_at_5": 1.0,
         "recall_at_10": 1.0,
-        "mrr": 0.9167,
-        "avg_latency_ms": 3.02
+        "mrr": 0.8889,
+        "avg_latency_ms": 4.03
       }
     }
   },
@@ -113,8 +165,8 @@
       "probes_completed": 4,
       "probes_total": 4,
       "answerable_citation_validity_rate": 1.0,
-      "abstention_accuracy": 0.75,
-      "avg_rag_latency_ms": 2578.45,
+      "abstention_accuracy": 1.0,
+      "avg_rag_latency_ms": 3927.59,
       "probes": [
         {
           "question": "How does OwnerController handle finding owners by last name?",
@@ -124,17 +176,17 @@
           "rejected_citations": 0,
           "citation_validity_rate": 1.0,
           "abstention_correct": true,
-          "latency_ms": 3810.87
+          "latency_ms": 4856.38
         },
         {
           "question": "What fields are defined on the Owner entity in Spring Petclinic?",
           "expect_abstain": false,
-          "actual_status": "INSUFFICIENT_EVIDENCE",
-          "verified_citations": 0,
+          "actual_status": "VERIFIED",
+          "verified_citations": 4,
           "rejected_citations": 0,
-          "citation_validity_rate": 0.0,
-          "abstention_correct": false,
-          "latency_ms": 2793.72
+          "citation_validity_rate": 1.0,
+          "abstention_correct": true,
+          "latency_ms": 4855.17
         },
         {
           "question": "How does CogniCode process Stripe subscription billing webhooks using Kubernetes Helm charts?",
@@ -144,7 +196,7 @@
           "rejected_citations": 0,
           "citation_validity_rate": 0.0,
           "abstention_correct": true,
-          "latency_ms": 1983.69
+          "latency_ms": 3055.03
         },
         {
           "question": "Where is GraphQL federation implemented for RabbitMQ payment sagas in this repository?",
@@ -154,7 +206,7 @@
           "rejected_citations": 0,
           "citation_validity_rate": 0.0,
           "abstention_correct": true,
-          "latency_ms": 1725.53
+          "latency_ms": 2943.76
         }
       ]
     }
@@ -177,8 +229,8 @@
         "REPOSITORY": 3,
         "TEST": 20
       },
-      "cold_load_ms": 64.54,
-      "filtered_load_ms": 42.86,
+      "cold_load_ms": 85.66,
+      "filtered_load_ms": 38.97,
       "expected_role_accuracy": 1.0,
       "expected_role_matches": "8/8",
       "expected_edge_recall": 1.0,
@@ -186,7 +238,7 @@
     },
     "impact_analysis": {
       "owner_target_found": true,
-      "owner_latency_ms": 34.19,
+      "owner_latency_ms": 47.12,
       "owner_direct_dependents": 4,
       "owner_indirect_impacts": 0,
       "owner_related_tests": 6,
@@ -200,7 +252,7 @@
         "PetControllerTests",
         "VisitControllerTests"
       ],
-      "owner_repository_latency_ms": 31.84,
+      "owner_repository_latency_ms": 43.77,
       "owner_repository_direct_dependents": 3
     }
   },
@@ -208,9 +260,9 @@
     "status": "MEASURED",
     "kind": "CONTROLLED_LOCAL_GIT",
     "corpus_files": 48,
-    "full_ingestion_ms": 1701.07,
-    "incremental_sync_ms": 1900.09,
-    "sync_vs_full_speedup_x": 0.9,
+    "full_ingestion_ms": 1469.05,
+    "incremental_sync_ms": 1596.86,
+    "sync_vs_full_speedup_x": 0.92,
     "files_reused": 46,
     "files_reprocessed": 2,
     "parsed_files_avoided_pct": 95.8,
@@ -227,13 +279,13 @@
   },
   "api_concurrency_and_db_health": {
     "status": "MEASURED",
-    "db_health_ms": 11.01,
+    "db_health_ms": 12.54,
     "pgvector_enabled": true,
     "concurrent_requests": 10,
     "all_http_200": true,
-    "batch_wall_time_ms": 276.76,
-    "p50_latency_ms": 191.28,
-    "p95_latency_ms": 275.44,
-    "max_latency_ms": 275.44
+    "batch_wall_time_ms": 343.84,
+    "p50_latency_ms": 237.45,
+    "p95_latency_ms": 342.71,
+    "max_latency_ms": 342.71
   }
 }
