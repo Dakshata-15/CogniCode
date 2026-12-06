@@ -2,7 +2,7 @@
 
 from app.models.benchmark import BenchmarkQuestion, BenchmarkResult
 from app.models.chat import Conversation, Message
-from app.models.mcp import GithubActionLog, GithubActionProposal
+from app.models.mcp import ContributionSession, GithubActionLog, GithubActionProposal
 from app.models.repository import (
     CodeChunk,
     Dependency,
@@ -25,6 +25,7 @@ __all__ = [
     "Conversation",
     "Message",
     "RepositorySyncEvent",
+    "ContributionSession",
     "GithubActionProposal",
     "GithubActionLog",
     "BenchmarkQuestion",

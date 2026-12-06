@@ -6,14 +6,20 @@ import type {
   BenchmarkRunSummaryResponse,
   ChatMessage,
   CommitCompareResponse,
+  ContributionDetailResponse,
+  ContributionSession,
   Conversation,
+  ExecuteProposalResponse,
   ExplorerSearchResponse,
   FileContentResponse,
   GenerateEmbeddingsResponse,
+  GithubActionProposal,
   HealthStatus,
   ImpactPathsResponse,
   ImpactReportResponse,
+  MCPCapabilitiesResponse,
   NodeDetailResponse,
+  ProposalActionType,
   PublicSettings,
   Repository,
   RepositoryActivityResponse,
@@ -243,4 +249,67 @@ export const apiClient = {
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return request<CommitCompareResponse>(`/repositories/${repoId}/commits/compare${suffix}`);
   },
+  getMcpCapabilities: () => request<MCPCapabilitiesResponse>("/mcp/capabilities"),
+  listContributions: (repoId: string) =>
+    request<ContributionSession[]>(`/repositories/${repoId}/contributions`),
+  analyzeIssue: (repoId: string, issueRef: string) =>
+    request<ContributionDetailResponse>(`/repositories/${repoId}/contributions/analyze-issue`, {
+      method: "POST",
+      body: JSON.stringify({ issue_ref: issueRef }),
+    }),
+  getContributionDetail: (repoId: string, contributionId: string) =>
+    request<ContributionDetailResponse>(
+      `/repositories/${repoId}/contributions/${contributionId}`
+    ),
+  investigateContribution: (repoId: string, contributionId: string, topK = 10) =>
+    request<ContributionDetailResponse>(
+      `/repositories/${repoId}/contributions/${contributionId}/investigate`,
+      { method: "POST", body: JSON.stringify({ top_k: topK }) }
+    ),
+  generateContributionPatch: (
+    repoId: string,
+    contributionId: string,
+    instructions?: string
+  ) =>
+    request<ContributionDetailResponse>(
+      `/repositories/${repoId}/contributions/${contributionId}/patch`,
+      { method: "POST", body: JSON.stringify({ instructions: instructions || undefined }) }
+    ),
+  rejectContributionPatch: (repoId: string, contributionId: string) =>
+    request<ContributionDetailResponse>(
+      `/repositories/${repoId}/contributions/${contributionId}/patch/reject`,
+      { method: "POST" }
+    ),
+  runContributionTests: (
+    repoId: string,
+    contributionId: string,
+    payload: { runner_profile: string; target_test_paths?: string[]; apply_patch?: boolean }
+  ) =>
+    request<ContributionDetailResponse>(
+      `/repositories/${repoId}/contributions/${contributionId}/tests/run`,
+      { method: "POST", body: JSON.stringify(payload) }
+    ),
+  createContributionProposals: (
+    repoId: string,
+    contributionId: string,
+    actions: ProposalActionType[],
+    draftPr = true
+  ) =>
+    request<ContributionDetailResponse>(
+      `/repositories/${repoId}/contributions/${contributionId}/proposals`,
+      { method: "POST", body: JSON.stringify({ actions, draft_pr: draftPr }) }
+    ),
+  approveProposal: (repoId: string, proposalId: string) =>
+    request<GithubActionProposal>(`/repositories/${repoId}/proposals/${proposalId}/approve`, {
+      method: "POST",
+    }),
+  rejectProposal: (repoId: string, proposalId: string, reason?: string) =>
+    request<GithubActionProposal>(`/repositories/${repoId}/proposals/${proposalId}/reject`, {
+      method: "POST",
+      body: JSON.stringify({ reason: reason || undefined }),
+    }),
+  executeProposal: (repoId: string, proposalId: string) =>
+    request<ExecuteProposalResponse>(`/repositories/${repoId}/proposals/${proposalId}/execute`, {
+      method: "POST",
+    }),
 };

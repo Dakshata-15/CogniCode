@@ -76,6 +76,14 @@ class Settings(BaseSettings):
     github_token: str = ""
     github_webhook_secret: str = ""
 
+    # GitHub MCP Integration (Phase 7)
+    # Modes: "builtin" (in-process official MCPServer), "stdio" (external stdio MCP server), "remote_http" (Streamable HTTP MCP)
+    github_mcp_mode: str = "builtin"
+    github_mcp_url: str = ""
+    github_mcp_command: str = ""
+    github_mcp_args: List[str] = Field(default_factory=list)
+    github_mcp_timeout_seconds: int = 20
+
     @property
     def openai_configured(self) -> bool:
         return _is_real_secret(self.openai_api_key)

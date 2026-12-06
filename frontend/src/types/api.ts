@@ -57,6 +57,7 @@ export interface PublicSettings {
   llm_configured: boolean;
   github_token_configured: boolean;
   webhook_secret_configured: boolean;
+  github_mcp_mode?: string;
 }
 
 export interface RepositoryVersion {
@@ -567,4 +568,196 @@ export interface RepositoryActivityResponse {
   latest_sync_event: SyncEvent | null;
   sync_history: SyncEvent[];
   versions: RepositoryVersion[];
+}
+
+export interface MCPCapabilitiesResponse {
+  connected: boolean;
+  mode: string;
+  server_name: string | null;
+  available_tools: string[];
+  supported_workflow_tools: string[];
+  missing_tools: string[];
+  write_enabled: boolean;
+  error: string | null;
+}
+
+export type ProposalActionType =
+  | "CREATE_ISSUE"
+  | "CREATE_DRAFT_PR"
+  | "SUGGEST_PATCH"
+  | "CREATE_BRANCH"
+  | "APPLY_PATCH"
+  | "CREATE_COMMIT"
+  | "CREATE_PR";
+
+export type ProposalStatus =
+  | "PENDING_APPROVAL"
+  | "APPROVED"
+  | "REJECTED"
+  | "EXECUTED"
+  | "FAILED";
+
+export type ActionLogStatus = "SUCCESS" | "ERROR";
+
+export interface ActionLog {
+  id: string;
+  proposal_id: string;
+  mcp_tool_name: string;
+  request_summary: Record<string, unknown>;
+  response_summary: Record<string, unknown>;
+  github_url: string | null;
+  status: ActionLogStatus;
+  error_message: string | null;
+  executed_at: string;
+}
+
+export interface GithubActionProposal {
+  id: string;
+  repository_id: string;
+  contribution_id: string | null;
+  action_type: ProposalActionType;
+  title: string;
+  payload_json: Record<string, unknown>;
+  rationale: string;
+  citations_json: Array<Record<string, unknown>>;
+  status: ProposalStatus;
+  reviewed_at: string | null;
+  created_at: string;
+  logs: ActionLog[];
+}
+
+export interface ExecuteProposalResponse {
+  proposal: GithubActionProposal;
+  log: ActionLog;
+}
+
+export interface PatchFileItem {
+  file_path: string;
+  action: "modify" | "create" | "delete";
+  proposed_content: string;
+  unified_diff: string;
+  additions: number;
+  deletions: number;
+  rationale: string;
+}
+
+export interface TestExecutionRun {
+  runner_profile: string;
+  command: string;
+  applied_patch_files: string[];
+  status: "passed" | "failed" | "error" | "unavailable";
+  exit_code: number | null;
+  stdout: string;
+  stderr: string;
+  duration_ms: number;
+  executed_at: string;
+  actually_executed: boolean;
+}
+
+export interface ContributionSession {
+  id: string;
+  repository_id: string;
+  version_id: string | null;
+  issue_number: number;
+  issue_url: string;
+  issue_title: string;
+  issue_data_json: {
+    number?: number;
+    title?: string;
+    body?: string;
+    state?: string;
+    author?: string;
+    labels?: string[];
+    comments_count?: number;
+    html_url?: string;
+    comments?: Array<{ id?: number; author?: string; body?: string; created_at?: string }>;
+  };
+  issue_analysis_json: {
+    problem_summary?: string;
+    expected_behavior?: string | null;
+    actual_behavior?: string | null;
+    acceptance_criteria?: string[];
+    constraints?: string[];
+    missing_information_and_ambiguities?: string[];
+    search_keywords?: string[];
+    analysis_mode?: string;
+  };
+  investigation_json: {
+    evidence_status?: string;
+    insufficient_evidence?: boolean;
+    insufficient_evidence_reason?: string | null;
+    retrieval_mode?: string;
+    degraded_reason?: string | null;
+    relevant_files?: Array<{ file_path: string; symbols: string[]; relevance_reason: string }>;
+    code_flow?: string;
+    root_cause?: string;
+    confidence?: "HIGH" | "MEDIUM" | "LOW";
+    related_tests?: Array<{
+      file_path: string;
+      label: string;
+      confidence: string;
+      reason: string;
+      evidence_lines: number[];
+    }>;
+    possible_side_effects?: string[];
+    verified_citations?: Array<{
+      file_path: string;
+      start_line: number;
+      end_line: number;
+      quoted_snippet: string;
+      explanation: string;
+      claim_statement?: string;
+      claim_type?: string;
+    }>;
+    rejected_citations?: Array<Record<string, unknown>>;
+  };
+  solution_json: {
+    problem_explanation?: string;
+    root_cause?: string;
+    implementation_approach?: string;
+    files_to_change?: Array<{ file_path: string; change_summary: string }>;
+    risks_and_affected_components?: string[];
+    recommended_existing_tests?: Array<{
+      file_path: string;
+      label: string;
+      confidence: string;
+      reason: string;
+    }>;
+    recommended_new_tests?: string[];
+    verified_vs_inferred_notes?: string;
+    generation_mode?: string;
+  };
+  patch_json: {
+    version_id?: string;
+    summary?: string;
+    branch_name?: string;
+    base_branch?: string;
+    commit_message?: string;
+    pr_title?: string;
+    pr_body?: string;
+    total_additions?: number;
+    total_deletions?: number;
+    files?: PatchFileItem[];
+    status?: string;
+    pr_url?: string | null;
+    pr_number?: number | null;
+  };
+  test_results_json: {
+    recommended_existing_tests?: Array<{
+      file_path: string;
+      label: string;
+      confidence: string;
+      reason: string;
+    }>;
+    recommended_new_tests?: string[];
+    execution_runs?: TestExecutionRun[];
+  };
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ContributionDetailResponse {
+  contribution: ContributionSession;
+  proposals: GithubActionProposal[];
 }

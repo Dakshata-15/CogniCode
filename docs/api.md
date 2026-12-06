@@ -52,3 +52,15 @@ Base prefix: `/api/v1`
 - `GET /api/v1/repositories/{repo_id}/sync/events/{sync_event_id}` — Returns file-level diffs and reuse statistics for a specific sync run.
 - `GET /api/v1/repositories/{repo_id}/commits/compare?base=...&head=...` — Compares two commits via GitHub REST API.
 - `POST /api/v1/webhooks/github` — Receives GitHub `push` webhooks secured with `X-Hub-Signature-256` HMAC SHA-256 verification and `X-GitHub-Delivery` deduplication, queuing background incremental sync.
+
+## MCP Contribution Assistant & Approval Workflow (Phase 7)
+- `GET /api/v1/mcp/capabilities` — Discovers configured GitHub MCP server tools and credential readiness.
+- `GET /api/v1/repositories/{repo_id}/contributions` — Lists issue investigation and contribution workspaces.
+- `POST /api/v1/repositories/{repo_id}/contributions/analyze-issue` — Fetches a GitHub issue via MCP and analyzes problem/expected/actual/constraints/ambiguities.
+- `GET /api/v1/repositories/{repo_id}/contributions/{contribution_id}` — Returns full contribution workspace, proposals, and action logs.
+- `POST /api/v1/repositories/{repo_id}/contributions/{contribution_id}/investigate` — Runs hybrid retrieval, impact analysis, citation verification, and root-cause/solution synthesis.
+- `POST /api/v1/repositories/{repo_id}/contributions/{contribution_id}/patch` & `.../patch/reject` — Generates/validates file-by-file diffs (with path-traversal and secret rejection) or rejects proposed patches.
+- `POST /api/v1/repositories/{repo_id}/contributions/{contribution_id}/tests/run` — Executes allowlisted test profiles inside a disposable sandbox clone.
+- `POST /api/v1/repositories/{repo_id}/contributions/{contribution_id}/proposals` — Generates `PENDING_APPROVAL` GitHub action proposals (`CREATE_BRANCH`, `APPLY_PATCH`, `CREATE_COMMIT`, `CREATE_PR`).
+- `POST /api/v1/repositories/{repo_id}/proposals/{proposal_id}/approve`, `.../reject`, `.../execute` — Explicit human approval workflow and audited MCP execution.
+- `GET /api/v1/repositories/{repo_id}/actions/logs` — Returns immutable `GithubActionLog` audit records.

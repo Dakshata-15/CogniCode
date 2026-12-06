@@ -27,4 +27,5 @@ async def read_public_settings() -> PublicSettingsResponse:
         llm_configured=s.openai_configured,
         github_token_configured=s.github_token_configured,
         webhook_secret_configured=s.webhook_secret_configured,
+        github_mcp_mode=s.github_mcp_mode,
     )

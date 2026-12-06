@@ -28,3 +28,4 @@ class PublicSettingsResponse(BaseModel):
     llm_configured: bool
     github_token_configured: bool
     webhook_secret_configured: bool
+    github_mcp_mode: str = "builtin"
