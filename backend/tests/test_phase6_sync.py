@@ -427,6 +427,28 @@ async def test_incremental_sync_added_modified_deleted_renamed_and_embedding_reu
                 "src/main/java/com/demo/Unchanged.java",
             } == v2_paths
 
+            # Deleted file symbols & chunks must also be absent from v2 (note: Renamed.java still declares class OldName at its new path)
+            stale_syms = (
+                await db.scalars(
+                    select(Symbol).where(
+                        Symbol.version_id == v2_id,
+                        Symbol.name.in_(["ToDelete", "obsolete"]),
+                    )
+                )
+            ).all()
+            assert stale_syms == []
+            stale_chunks = (
+                await db.scalars(
+                    select(CodeChunk).where(
+                        CodeChunk.version_id == v2_id,
+                        CodeChunk.file_path.in_(
+                            ["src/main/java/com/demo/ToDelete.java", "src/main/java/com/demo/OldName.java"]
+                        ),
+                    )
+                )
+            ).all()
+            assert stale_chunks == []
+
             # Unchanged.java's dependency to Target.java remains intact in v2
             unchanged_file = await db.scalar(
                 select(IndexedFile).where(
@@ -695,6 +717,154 @@ async def test_webhook_endpoints_signatures_deduplication_and_api_rate_limits() 
                 st_resp = await client.get(f"/api/v1/repositories/{created_repo_id}/sync/status")
                 assert st_resp.status_code == 200
                 assert st_resp.json()["is_syncing"] is True
+    finally:
+        if created_repo_id is not None:
+            async with AsyncSessionLocal() as db:
+                row = await db.scalar(select(Repository).where(Repository.id == created_repo_id))
+                if row is not None:
+                    await db.delete(row)
+                await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_failed_sync_then_manual_retry_up_to_date_and_atomic_embedding_rollback(
+    tmp_path: Path,
+) -> None:
+    """Verify up-to-date manual sync, atomic rollback after embeddings, and successful manual retry."""
+    health = await check_database_health()
+    if not health.connected:
+        pytest.skip("PostgreSQL not connected.")
+
+    from app.ingestion.github_client import GitHubCommitInfo
+
+    local_repo = tmp_path / "retry-repo"
+    c1_sha = _init_git_repo(
+        local_repo,
+        {"src/app.py": "def greet():\n    return 'hello v1'\n"},
+        message="v1",
+    )
+
+    suffix = uuid.uuid4().hex[:8]
+    created_repo_id: uuid.UUID | None = None
+    cfg = Settings(repo_storage_dir=tmp_path / "clone_tmp", openai_api_key="")
+
+    try:
+        async with AsyncSessionLocal() as db:
+            repo = Repository(
+                url=f"https://github.com/cognicode-verify/retry-{suffix}",
+                owner="cognicode-verify",
+                name=f"retry-{suffix}",
+                default_branch="main",
+            )
+            db.add(repo)
+            await db.flush()
+            created_repo_id = repo.id
+            v1 = RepositoryVersion(
+                repository_id=repo.id,
+                commit_sha=f"queued-{suffix}",
+                status=VersionStatus.QUEUED,
+                progress_pct=0,
+            )
+            db.add(v1)
+            await db.commit()
+            v1_id = v1.id
+
+        await run_ingestion_job(
+            repository_id=created_repo_id,
+            version_id=v1_id,
+            settings=cfg,
+            clone_url_override=str(local_repo),
+        )
+
+        # 1. Manual sync with no changes -> 200 up_to_date
+        c1_info = GitHubCommitInfo(sha=c1_sha, message="v1", author="Dev", committed_at=None)
+        with patch("app.api.sync.fetch_latest_commit", new=AsyncMock(return_value=c1_info)):
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+                up_resp = await client.post(f"/api/v1/repositories/{created_repo_id}/sync")
+                assert up_resp.status_code == 200
+                assert up_resp.json()["status"] == "up_to_date"
+
+        # 2. Push c2 locally, simulate failure AFTER embeddings stage (commit=False must preserve rollback!)
+        (local_repo / "src/app.py").write_text("def greet():\n    return 'hello v2'\n", encoding="utf-8")
+        _run_git(local_repo, "add", ".")
+        _run_git(local_repo, "commit", "-m", "v2")
+        c2_sha = _run_git(local_repo, "rev-parse", "HEAD")
+
+        c2_info = GitHubCommitInfo(sha=c2_sha, message="v2", author="Dev", committed_at=None)
+        with (
+            patch("app.api.sync.fetch_latest_commit", new=AsyncMock(return_value=c2_info)),
+            patch("app.api.sync.schedule_incremental_sync") as mock_sched,
+        ):
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+                q1 = await client.post(f"/api/v1/repositories/{created_repo_id}/sync")
+                assert q1.status_code == 202
+                ev1_id = uuid.UUID(q1.json()["sync_event"]["id"])
+                assert mock_sched.call_count == 1
+
+        class _BoomEmbedder(OpenAIEmbeddingClient):
+            def __init__(self) -> None:
+                self.settings = cfg
+
+            async def embed_texts(self, texts: list[str], max_retries: int = 3) -> list[list[float]]:
+                return [[0.02] * cfg.embedding_dimensions for _ in texts]
+
+        with patch.object(
+            sync_service,
+            "_format_change_summary",
+            side_effect=RuntimeError("Post-embedding failure"),
+        ):
+            await sync_service.run_incremental_sync_job(
+                repository_id=created_repo_id,
+                sync_event_id=ev1_id,
+                settings=cfg,
+                clone_url_override=str(local_repo),
+                embedder=_BoomEmbedder(),
+            )
+
+        async with AsyncSessionLocal() as db:
+            repo_mid = await db.scalar(select(Repository).where(Repository.id == created_repo_id))
+            assert repo_mid is not None and repo_mid.active_version_id == v1_id
+            vers_mid = (
+                await db.scalars(
+                    select(RepositoryVersion).where(RepositoryVersion.repository_id == created_repo_id)
+                )
+            ).all()
+            assert [v.id for v in vers_mid] == [v1_id]
+            ev1_row = await db.scalar(select(RepositorySyncEvent).where(RepositorySyncEvent.id == ev1_id))
+            assert ev1_row is not None and ev1_row.status == SyncStatus.FAILED
+
+        # 3. Retry manual sync -> queues new event & completes atomically
+        with (
+            patch("app.api.sync.fetch_latest_commit", new=AsyncMock(return_value=c2_info)),
+            patch("app.api.sync.schedule_incremental_sync") as mock_sched2,
+        ):
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+                q2 = await client.post(f"/api/v1/repositories/{created_repo_id}/sync")
+                assert q2.status_code == 202
+                ev2_id = uuid.UUID(q2.json()["sync_event"]["id"])
+                assert ev2_id != ev1_id
+                assert mock_sched2.call_count == 1
+
+        await sync_service.run_incremental_sync_job(
+            repository_id=created_repo_id,
+            sync_event_id=ev2_id,
+            settings=cfg,
+            clone_url_override=str(local_repo),
+            embedder=_BoomEmbedder(),
+        )
+
+        async with AsyncSessionLocal() as db:
+            repo_end = await db.scalar(select(Repository).where(Repository.id == created_repo_id))
+            assert repo_end is not None and repo_end.active_version_id != v1_id
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+                hist_resp = await client.get(f"/api/v1/repositories/{created_repo_id}/sync/history")
+                assert hist_resp.status_code == 200
+                statuses = [e["status"] for e in hist_resp.json()]
+                assert statuses == ["COMPLETED", "FAILED"]
+                act_resp = await client.get(f"/api/v1/repositories/{created_repo_id}/activity")
+                assert act_resp.status_code == 200
+                assert act_resp.json()["indexed_commit_sha"] == c2_sha
+                assert act_resp.json()["last_successful_sync_at"] is not None
     finally:
         if created_repo_id is not None:
             async with AsyncSessionLocal() as db:

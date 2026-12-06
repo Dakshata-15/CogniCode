@@ -53,7 +53,18 @@ from app.retrieval.bm25_retriever import invalidate_bm25_cache
 logger = logging.getLogger(__name__)
 
 _ACTIVE_SYNC_TASKS: set[asyncio.Task[None]] = set()
-_TOKEN_REDACT_RE = re.compile(r"(ghp_|github_pat_|sk-|Bearer\s+)[A-Za-z0-9_.-]+", re.IGNORECASE)
+_REPO_SYNC_LOCKS: dict[tuple[int, uuid.UUID], asyncio.Lock] = {}
+_TOKEN_REDACT_RE = re.compile(r"(AIza|ghp_|github_pat_|sk-|Bearer\s+)[A-Za-z0-9_.-]+", re.IGNORECASE)
+
+
+def _get_repo_sync_lock(repository_id: uuid.UUID) -> asyncio.Lock:
+    """Return a per-event-loop lock serializing incremental sync jobs per repository."""
+    key = (id(asyncio.get_running_loop()), repository_id)
+    lock = _REPO_SYNC_LOCKS.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _REPO_SYNC_LOCKS[key] = lock
+    return lock
 
 
 def _sanitize_error(message: str) -> str:
@@ -310,6 +321,27 @@ async def run_incremental_sync_job(
     """Execute transaction-safe incremental sync: clone, diff, reparse changed files only, reuse chunks/embeddings."""
     cfg = settings or get_settings()
 
+    async with _get_repo_sync_lock(repository_id):
+        await _execute_incremental_sync_locked(
+            repository_id=repository_id,
+            sync_event_id=sync_event_id,
+            cfg=cfg,
+            clone_url_override=clone_url_override,
+            force=force,
+            embedder=embedder,
+            http_client=http_client,
+        )
+
+
+async def _execute_incremental_sync_locked(
+    repository_id: uuid.UUID,
+    sync_event_id: uuid.UUID,
+    cfg: Settings,
+    clone_url_override: str | None = None,
+    force: bool = False,
+    embedder: OpenAIEmbeddingClient | None = None,
+    http_client: httpx.AsyncClient | None = None,
+) -> None:
     async with AsyncSessionLocal() as db:
         repo = await db.scalar(select(Repository).where(Repository.id == repository_id))
         sync_event = await db.scalar(
@@ -782,7 +814,7 @@ async def run_incremental_sync_job(
                 chunks_created = len(created_chunks)
                 await db.flush()
 
-                # Reuse cached embeddings for unchanged content hashes in modified files too
+                # Reuse cached embeddings for unchanged content hashes in modified files too (scoped to this repository)
                 if created_chunks:
                     needed_hashes = {c.content_hash for c in created_chunks if c.content_hash}
                     if needed_hashes:
@@ -790,7 +822,9 @@ async def run_incremental_sync_job(
                             await db.execute(
                                 select(CodeChunk.content_hash, Embedding.model_name, Embedding.embedding)
                                 .join(Embedding, Embedding.chunk_id == CodeChunk.id)
+                                .join(RepositoryVersion, RepositoryVersion.id == CodeChunk.version_id)
                                 .where(
+                                    RepositoryVersion.repository_id == repo.id,
                                     CodeChunk.content_hash.in_(needed_hashes),
                                     Embedding.model_name == cfg.openai_embedding_model,
                                 )
@@ -825,6 +859,7 @@ async def run_incremental_sync_job(
                                 db=db,
                                 settings=cfg,
                                 embedder=embedder,
+                                commit=False,
                             )
                         embeddings_status = "completed"
                         chunks_embedded = emb_summary.newly_embedded

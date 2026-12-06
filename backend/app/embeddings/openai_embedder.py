@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
-from app.models.repository import CodeChunk, Embedding
+from app.models.repository import CodeChunk, Embedding, RepositoryVersion
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +122,7 @@ async def generate_embeddings_for_version(
     settings: Settings | None = None,
     embedder: OpenAIEmbeddingClient | None = None,
     batch_size: int = 64,
+    commit: bool = True,
 ) -> EmbeddingBatchSummary:
     """Generate and persist pgvector embeddings for chunks lacking an embedding, reusing unchanged hashes."""
     cfg = settings or get_settings()
@@ -169,20 +170,25 @@ async def generate_embeddings_for_version(
             model_name=cfg.openai_embedding_model,
         )
 
-    # Reuse embeddings from prior snapshots sharing identical content_hash + model_name
+    # Reuse embeddings from prior snapshots of the same repository sharing content_hash + model_name
     needed_hashes = {ch.content_hash for ch in missing_chunks if ch.content_hash}
     cached_vectors_by_hash: dict[str, list[float]] = {}
     if needed_hashes:
-        rows = (
-            await db.execute(
-                select(CodeChunk.content_hash, Embedding.embedding)
-                .join(Embedding, Embedding.chunk_id == CodeChunk.id)
-                .where(
-                    CodeChunk.content_hash.in_(needed_hashes),
-                    Embedding.model_name == cfg.openai_embedding_model,
-                )
+        cur_repo_id = await db.scalar(
+            select(RepositoryVersion.repository_id).where(RepositoryVersion.id == version_id)
+        )
+        cache_stmt = (
+            select(CodeChunk.content_hash, Embedding.embedding)
+            .join(Embedding, Embedding.chunk_id == CodeChunk.id)
+            .join(RepositoryVersion, RepositoryVersion.id == CodeChunk.version_id)
+            .where(
+                CodeChunk.content_hash.in_(needed_hashes),
+                Embedding.model_name == cfg.openai_embedding_model,
             )
-        ).all()
+        )
+        if cur_repo_id is not None:
+            cache_stmt = cache_stmt.where(RepositoryVersion.repository_id == cur_repo_id)
+        rows = (await db.execute(cache_stmt)).all()
         for ch_hash, vec in rows:
             if ch_hash and ch_hash not in cached_vectors_by_hash:
                 cached_vectors_by_hash[ch_hash] = list(vec)
@@ -220,7 +226,10 @@ async def generate_embeddings_for_version(
             )
             newly_embedded += 1
 
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
     return EmbeddingBatchSummary(
         total_chunks=len(chunks),
         reused_from_cache=reused_count + len(existing_chunk_ids),
