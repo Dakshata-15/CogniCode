@@ -38,7 +38,8 @@ def _basis_vector(dim_index: int, secondary_index: int | None = None, secondary_
 
 
 @pytest.mark.asyncio
-async def test_bm25_pgvector_hybrid_isolation_and_api() -> None:
+async def test_bm25_pgvector_hybrid_isolation_and_api(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.api.retrieval.get_settings", lambda: Settings(openai_api_key=""))
     health = await check_database_health()
     if not (health.connected and health.pgvector_enabled):
         pytest.skip("PostgreSQL with pgvector not connected.")

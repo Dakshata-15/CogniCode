@@ -343,6 +343,13 @@ async def run_ingestion_job(
                         embeddings_reused = emb_summary.reused_from_cache
                     except (EmbeddingConfigError, EmbeddingGenerationError) as emb_exc:
                         await db.rollback()
+                        repo = await db.scalar(
+                            select(Repository).where(Repository.id == repository_id)
+                        )
+                        version = await db.scalar(
+                            select(RepositoryVersion).where(RepositoryVersion.id == version_id)
+                        )
+                        assert repo is not None and version is not None
                         embeddings_status = f"failed: {_sanitize_error(str(emb_exc))}"
                         logger.warning(
                             "Embedding stage failed for %s/%s; keeping AST index: %s",

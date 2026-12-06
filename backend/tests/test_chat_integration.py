@@ -34,7 +34,10 @@ def test_llm_provider_factory_rejects_unconfigured_or_unknown() -> None:
 
 
 @pytest.mark.asyncio
-async def test_chat_api_missing_key_bm25_fallback_isolation_and_fixture_rag() -> None:
+async def test_chat_api_missing_key_bm25_fallback_isolation_and_fixture_rag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("app.api.chat.get_settings", lambda: Settings(openai_api_key=""))
     health = await check_database_health()
     if not health.connected:
         pytest.skip("PostgreSQL not connected.")

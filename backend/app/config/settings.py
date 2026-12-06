@@ -9,7 +9,17 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
-_PLACEHOLDER_PREFIXES = ("your_", "changeme", "placeholder", "sk-example")
+_PLACEHOLDER_PREFIXES = (
+    "your_",
+    "your-",
+    "changeme",
+    "placeholder",
+    "sk-example",
+    "paste_",
+    "paste-",
+    "replace_",
+    "<",
+)
 
 
 def _is_real_secret(value: str | None) -> bool:

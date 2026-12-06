@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from app.config import Settings
 from app.database import get_db
 from app.database.session import DatabaseHealth
 from app.main import app
@@ -15,7 +16,11 @@ from app.models.repository import Repository, RepositoryVersion
 
 
 @pytest.mark.asyncio
-async def test_root_and_settings_do_not_expose_secrets() -> None:
+async def test_root_and_settings_do_not_expose_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "app.api.settings.get_settings",
+        lambda: Settings(openai_api_key="", github_token="", github_webhook_secret=""),
+    )
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://testserver"
     ) as client:
