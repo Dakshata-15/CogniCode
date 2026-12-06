@@ -140,6 +140,7 @@ async def run_retrieval_benchmark(
             continue
 
         recalls: list[float] = []
+        recalls_10: list[float] = []
         rrs: list[float] = []
         latencies: list[float] = []
         per_question: list[dict] = []
@@ -184,9 +185,11 @@ async def run_retrieval_benchmark(
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             retrieved_files = [h.file_path for h in hits]
             recall_k = compute_recall_at_k(retrieved_files, q.ground_truth_files, k=top_k)
+            recall_10 = compute_recall_at_k(retrieved_files, q.ground_truth_files, k=10)
             rr = compute_reciprocal_rank(retrieved_files, q.ground_truth_files)
 
             recalls.append(recall_k)
+            recalls_10.append(recall_10)
             rrs.append(rr)
             latencies.append(elapsed_ms)
 
@@ -198,6 +201,7 @@ async def run_retrieval_benchmark(
                     "ground_truth_files": q.ground_truth_files,
                     "top_retrieved_files": deduplicated_file_ranking(retrieved_files)[:top_k],
                     "recall_at_5": round(recall_k, 4),
+                    "recall_at_10": round(recall_10, 4),
                     "reciprocal_rank": round(rr, 4),
                     "latency_ms": round(elapsed_ms, 2),
                 }
@@ -208,6 +212,7 @@ async def run_retrieval_benchmark(
             continue
 
         avg_recall = round(sum(recalls) / len(recalls), 4) if recalls else 0.0
+        avg_recall_10 = round(sum(recalls_10) / len(recalls_10), 4) if recalls_10 else 0.0
         avg_mrr = round(sum(rrs) / len(rrs), 4) if rrs else 0.0
         avg_latency = round(sum(latencies) / len(latencies), 2) if latencies else 0.0
 
@@ -222,6 +227,7 @@ async def run_retrieval_benchmark(
                 "top_k": top_k,
                 "rrf_k": rrf_k,
                 "questions_count": len(per_question),
+                "recall_at_10": avg_recall_10,
             },
             recall_at_5=avg_recall,
             mrr=avg_mrr,

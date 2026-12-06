@@ -151,8 +151,14 @@ async def get_repository_file(
     db: AsyncSession = Depends(get_db),
 ) -> FileContentResponse:
     """Return indexed source content, extracted AST symbols, and file dependencies."""
-    clean_path = path.strip().lstrip("/")
-    if ".." in clean_path.split("/"):
+    if "\x00" in path or "\\" in path or path.startswith("/"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid file path.")
+    clean_path = path.strip()
+    if (
+        not clean_path
+        or ".." in clean_path.split("/")
+        or (len(clean_path) >= 2 and clean_path[0].isalpha() and clean_path[1] == ":")
+    ):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid file path.")
 
     version = await _get_active_version(repo_id, db)
@@ -218,7 +224,10 @@ async def search_explorer(
 ) -> ExplorerSearchResponse:
     """Search indexed file paths and extracted AST symbols."""
     version = await _get_active_version(repo_id, db)
-    pattern = f"%{q.strip()}%"
+    escaped_query = (
+        q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    )
+    pattern = f"%{escaped_query}%"
 
     file_rows = list(
         (
@@ -226,7 +235,7 @@ async def search_explorer(
                 select(IndexedFile)
                 .where(
                     IndexedFile.version_id == version.id,
-                    IndexedFile.file_path.ilike(pattern),
+                    IndexedFile.file_path.ilike(pattern, escape="\\"),
                 )
                 .order_by(IndexedFile.file_path.asc())
                 .limit(25)
@@ -240,7 +249,10 @@ async def search_explorer(
             .join(IndexedFile, Symbol.file_id == IndexedFile.id)
             .where(
                 Symbol.version_id == version.id,
-                (Symbol.name.ilike(pattern) | Symbol.qualified_name.ilike(pattern)),
+                (
+                    Symbol.name.ilike(pattern, escape="\\")
+                    | Symbol.qualified_name.ilike(pattern, escape="\\")
+                ),
             )
             .order_by(Symbol.name.asc())
             .limit(40)

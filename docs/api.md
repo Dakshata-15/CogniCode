@@ -1,66 +1,72 @@
-# CogniCode API Reference
+# CogniCode REST API Reference
 
-Base prefix: `/api/v1`
+All endpoints are served under `/api/v1`. OpenAPI/Swagger documentation is available at `/docs`.
 
 ## Health & Settings
-- `GET /api/v1/health` — Returns service, PostgreSQL connectivity, and `pgvector` extension status.
-- `GET /api/v1/settings` — Returns non-secret runtime limits and provider readiness flags (`llm_provider`, `llm_configured`, `openai_configured`).
+- `GET /api/v1/health` — Database (`SELECT 1`) and `pgvector` extension readiness status.
+- `GET /api/v1/settings` — Public runtime capability flags (never exposes API keys or webhook secrets).
 
-## Repositories & Ingestion (Phases 1–2)
-- `POST /api/v1/repositories` — Validates an HTTPS `github.com/{owner}/{repo}` URL, creates an initial `QUEUED` snapshot, and schedules background Git cloning + Tree-sitter AST ingestion.
-- `GET /api/v1/repositories` — Lists registered repositories with latest snapshot status, progress, languages, and stats.
-- `GET /api/v1/repositories/{repo_id}` — Returns details for a specific repository.
-- `GET /api/v1/repositories/{repo_id}/versions` — Lists indexed snapshot versions for repository/version selection.
-- `POST /api/v1/repositories/{repo_id}/reingest` — Queues a fresh ingestion snapshot (`202 Accepted`).
-- `DELETE /api/v1/repositories/{repo_id}` — Removes a repository and cascading snapshots.
+## Repositories & Code Explorer
+- `POST /api/v1/repositories` — Validate a public GitHub URL and enqueue initial ingestion (`202` / `201`).
+- `GET /api/v1/repositories` — List all tracked repositories and active snapshot summaries.
+- `GET /api/v1/repositories/{repo_id}` — Fetch repository details and ingestion progress.
+- `POST /api/v1/repositories/{repo_id}/reingest` — Trigger full re-ingestion of the repository (`202 Accepted`).
+- `DELETE /api/v1/repositories/{repo_id}` — Delete a repository and cascade-delete snapshots, chunks, chats, sync events, and contribution sessions (`204 No Content`).
+- `GET /api/v1/repositories/{repo_id}/tree` — Nested file tree for the active repository snapshot.
+- `GET /api/v1/repositories/{repo_id}/files?path=...` — Source code, AST symbols, and file dependencies (traversal/backslash/drive payloads rejected with `400`).
+- `GET /api/v1/repositories/{repo_id}/search?q=...` — Escaped `ILIKE` search across indexed file paths and AST symbols.
 
-## Repository Explorer (Phase 2)
-- `GET /api/v1/repositories/{repo_id}/tree` — Returns the filtered folder/file tree for the active snapshot.
-- `GET /api/v1/repositories/{repo_id}/files?path=...` — Returns file source, metadata, extracted AST symbols, and static dependencies.
-- `GET /api/v1/repositories/{repo_id}/search?q=...` — Searches indexed file paths and extracted AST symbols.
+## Hybrid Retrieval & Embeddings
+- `POST /api/v1/repositories/{repo_id}/search/bm25` — BM25 lexical search over indexed `code_chunks`.
+- `POST /api/v1/repositories/{repo_id}/search/vector` — `pgvector` cosine similarity search (`503`/degraded if snapshot has 0 embeddings).
+- `POST /api/v1/repositories/{repo_id}/search/hybrid` — Reciprocal Rank Fusion (`rrf_k=60`) with configurable `allow_bm25_fallback`.
+- `POST /api/v1/repositories/{repo_id}/embeddings/generate` — Generate and store `pgvector` embeddings for missing chunks.
 
-## Hybrid Retrieval & Embeddings (Phase 3)
-- `POST /api/v1/repositories/{repo_id}/search/bm25` — Snapshot-scoped BM25 keyword retrieval over AST code chunks.
-- `POST /api/v1/repositories/{repo_id}/search/vector` — Snapshot-scoped `pgvector` cosine similarity search (`503` if embeddings or API key are unavailable).
-- `POST /api/v1/repositories/{repo_id}/search/hybrid` — Combines BM25 and `pgvector` cosine search via Reciprocal Rank Fusion (RRF), with explicit BM25 fallback diagnostics.
-- `POST /api/v1/repositories/{repo_id}/embeddings/generate` — Generates `1536`-dim embeddings for un-embedded chunks, reusing unchanged chunk hashes.
+## Evidence-Verified RAG Chat
+- `GET /api/v1/repositories/{repo_id}/conversations` — List conversations scoped to the repository.
+- `POST /api/v1/repositories/{repo_id}/conversations` — Create a new conversation bound to the active snapshot (`201 Created`).
+- `GET /api/v1/repositories/{repo_id}/conversations/{conversation_id}/messages` — Retrieve ordered chat history with verification status and line citations.
+- `POST /api/v1/repositories/{repo_id}/conversations/{conversation_id}/ask` — Retrieve code evidence, query configured LLM, verify citations against PostgreSQL, and persist grounded response.
+- `DELETE /api/v1/repositories/{repo_id}/conversations/{conversation_id}` — Delete conversation (`204 No Content`).
 
-## Benchmarks & Evaluation (Phase 3)
-- `GET /api/v1/benchmarks/questions`, `POST /api/v1/benchmarks/questions`, `POST /api/v1/benchmarks/seed`, `POST /api/v1/benchmarks/run`, `GET /api/v1/benchmarks/results`
+## Architecture Visualization & Impact Analysis
+- `GET /api/v1/repositories/{repo_id}/versions` — List indexed snapshot versions for a repository.
+- `GET /api/v1/repositories/{repo_id}/architecture` — Deduplicated architectural node/edge graph with module, node type, search, test, and limit filters.
+- `GET /api/v1/repositories/{repo_id}/architecture/nodes/{node_id}` — Component details, AST symbols, and incoming/outgoing edges.
+- `GET /api/v1/repositories/{repo_id}/architecture/nodes/{node_id}/dependencies` — Direct incoming/outgoing dependencies for a node.
+- `GET /api/v1/repositories/{repo_id}/components` — Searchable flat component & symbol directory.
+- `POST /api/v1/repositories/{repo_id}/impact-analysis` — Reverse-dependency BFS blast radius report (`direct_dependents`, `indirect_impacts`, `related_tests`, cycles, static limitations).
+- `GET /api/v1/repositories/{repo_id}/impact-analysis/paths` — Bounded simple dependency paths between an impacted dependent and target file.
 
-## AI Code Chat & Citation Verification (Phase 4)
-- `GET /api/v1/repositories/{repo_id}/conversations` — Lists repository-scoped chat conversations.
-- `POST /api/v1/repositories/{repo_id}/conversations` — Creates a conversation bound to the active snapshot.
-- `GET /api/v1/repositories/{repo_id}/conversations/{conversation_id}/messages` — Returns conversation message history with verified citations and evidence status.
-- `DELETE /api/v1/repositories/{repo_id}/conversations/{conversation_id}` — Deletes a conversation.
-- `POST /api/v1/repositories/{repo_id}/conversations/{conversation_id}/ask` — Retrieves code chunks, invokes the configured `LLMProvider`, runs independent citation verification (`VERIFIED`, `PARTIALLY_VERIFIED`, `INSUFFICIENT_EVIDENCE`), and persists verified responses.
+## Incremental Synchronization & GitHub Webhooks
+- `GET /api/v1/repositories/{repo_id}/activity` — Current indexed commit, sync history, webhook endpoint guide (never exposes webhook secret).
+- `POST /api/v1/repositories/{repo_id}/sync/check` — Query GitHub for remote branch head commits vs active snapshot.
+- `POST /api/v1/repositories/{repo_id}/sync` — Enqueue incremental delta sync (`202 Accepted`).
+- `GET /api/v1/repositories/{repo_id}/sync/status` — Latest sync job status and active snapshot stats.
+- `GET /api/v1/repositories/{repo_id}/sync/history` — Chronological incremental sync audit log.
+- `GET /api/v1/repositories/{repo_id}/sync/events/{sync_event_id}` — Detailed status, changed files, and reuse statistics for one sync event.
+- `GET /api/v1/repositories/{repo_id}/commits/compare` — Compare commits between indexed snapshot and remote HEAD.
+- `POST /api/v1/webhooks/github` — GitHub `push` webhook receiver enforcing HMAC `X-Hub-Signature-256` validation and `X-GitHub-Delivery` replay protection (`202 Accepted`).
 
-## Architecture Explorer & Change Impact Analysis (Phase 5)
-- `GET /api/v1/repositories/{repo_id}/architecture` — Builds directed, deduplicated, bounded architecture nodes & edges with `version_id`, `module`, `node_type`, `search`, `include_tests`, `include_isolated`, and `limit` filters.
-- `GET /api/v1/repositories/{repo_id}/architecture/nodes/{node_id}` — Returns full node metadata, AST symbols, and direct incoming/outgoing edges.
-- `GET /api/v1/repositories/{repo_id}/architecture/nodes/{node_id}/dependencies` — Returns direct outgoing dependencies and direct incoming dependents for a node.
-- `GET /api/v1/repositories/{repo_id}/components` — Lists indexed components & symbols for target selection in Impact Analysis.
-- `POST /api/v1/repositories/{repo_id}/impact-analysis` — Runs cycle-safe BFS reverse-dependency analysis returning direct dependents, potential indirect downstream impacts, related tests (`TEST_VERIFIED` vs `TEST_INFERRED`), outgoing dependencies, summary stats, and static-analysis limitations.
-- `GET /api/v1/repositories/{repo_id}/impact-analysis/paths?target_id=...&affected_id=...` — Returns bounded simple dependency paths between an affected node and target node.
+## GitHub Contribution Assistant, MCP & Sandbox Testing
+- `GET /api/v1/mcp/capabilities` — Configured GitHub MCP mode and allowlisted tool list.
+- `GET /api/v1/repositories/{repo_id}/contributions` — List contribution sessions for a repository.
+- `POST /api/v1/repositories/{repo_id}/contributions/analyze-issue` — Parse pasted issue text or GitHub issue URL/number and extract investigation hints.
+- `GET /api/v1/repositories/{repo_id}/contributions/{contribution_id}` — Retrieve session state, patch preview, test reports, proposals, and action logs.
+- `POST /api/v1/repositories/{repo_id}/contributions/{contribution_id}/investigate` — Map issue to relevant repository files, symbols, and impact blast radius.
+- `POST /api/v1/repositories/{repo_id}/contributions/{contribution_id}/patch` — Generate unified diff proposal grounded in investigated files.
+- `POST /api/v1/repositories/{repo_id}/contributions/{contribution_id}/patch/reject` — Reject or discard proposed patch.
+- `GET /api/v1/repositories/{repo_id}/tests/preview` — Detect available project build profiles and preview allowlisted test command.
+- `POST /api/v1/repositories/{repo_id}/contributions/{contribution_id}/tests/run` — Execute allowlisted tests inside an isolated temporary checkout with optional proposed patch.
+- `POST /api/v1/repositories/{repo_id}/contributions/{contribution_id}/proposals` — Draft a GitHub write proposal (`PENDING_APPROVAL`).
+- `POST /api/v1/repositories/{repo_id}/proposals/{proposal_id}/approve` — Explicitly approve a GitHub write proposal.
+- `POST /api/v1/repositories/{repo_id}/proposals/{proposal_id}/reject` — Reject a GitHub write proposal.
+- `POST /api/v1/repositories/{repo_id}/proposals/{proposal_id}/execute` — Execute an `APPROVED` GitHub action via MCP client and log audit entry.
+- `GET /api/v1/repositories/{repo_id}/actions/logs` — Audit trail of all proposed, approved, rejected, and executed GitHub actions.
 
-## Repository Update Tracking, Sync & Webhooks (Phase 6)
-- `GET /api/v1/repositories/{repo_id}/activity` — Returns latest remote/indexed commit SHAs, sync status/progress, synchronization history, and snapshot version timeline.
-- `POST /api/v1/repositories/{repo_id}/sync/check` — Queries GitHub REST API for newer commits on the default branch and previews changed files (`added`, `modified`, `deleted`, `renamed`).
-- `POST /api/v1/repositories/{repo_id}/sync` — Checks upstream HEAD and queues background incremental synchronization (`202 Accepted` when queued, `200 OK` when already up to date).
-- `GET /api/v1/repositories/{repo_id}/sync/status` — Polls active synchronization progress and latest snapshot state.
-- `GET /api/v1/repositories/{repo_id}/sync/history` — Lists `RepositorySyncEvent` history for the repository.
-- `GET /api/v1/repositories/{repo_id}/sync/events/{sync_event_id}` — Returns file-level diffs and reuse statistics for a specific sync run.
-- `GET /api/v1/repositories/{repo_id}/commits/compare?base=...&head=...` — Compares two commits via GitHub REST API.
-- `POST /api/v1/webhooks/github` — Receives GitHub `push` webhooks secured with `X-Hub-Signature-256` HMAC SHA-256 verification and `X-GitHub-Delivery` deduplication, queuing background incremental sync.
-
-## MCP Contribution Assistant & Approval Workflow (Phase 7)
-- `GET /api/v1/mcp/capabilities` — Discovers configured GitHub MCP server tools and credential readiness.
-- `GET /api/v1/repositories/{repo_id}/contributions` — Lists issue investigation and contribution workspaces.
-- `POST /api/v1/repositories/{repo_id}/contributions/analyze-issue` — Fetches a GitHub issue via MCP and analyzes problem/expected/actual/constraints/ambiguities.
-- `GET /api/v1/repositories/{repo_id}/contributions/{contribution_id}` — Returns full contribution workspace, proposals, and action logs.
-- `POST /api/v1/repositories/{repo_id}/contributions/{contribution_id}/investigate` — Runs hybrid retrieval, impact analysis, citation verification, and root-cause/solution synthesis.
-- `POST /api/v1/repositories/{repo_id}/contributions/{contribution_id}/patch` & `.../patch/reject` — Generates/validates file-by-file diffs (with path-traversal and secret rejection) or rejects proposed patches.
-- `POST /api/v1/repositories/{repo_id}/contributions/{contribution_id}/tests/run` — Executes allowlisted test profiles inside a disposable sandbox clone.
-- `POST /api/v1/repositories/{repo_id}/contributions/{contribution_id}/proposals` — Generates `PENDING_APPROVAL` GitHub action proposals (`CREATE_BRANCH`, `APPLY_PATCH`, `CREATE_COMMIT`, `CREATE_PR`).
-- `POST /api/v1/repositories/{repo_id}/proposals/{proposal_id}/approve`, `.../reject`, `.../execute` — Explicit human approval workflow and audited MCP execution.
-- `GET /api/v1/repositories/{repo_id}/actions/logs` — Returns immutable `GithubActionLog` audit records.
+## Benchmarks
+- `GET /api/v1/benchmarks/questions` — List stored evaluation questions.
+- `POST /api/v1/benchmarks/questions` — Add custom benchmark evaluation question.
+- `POST /api/v1/benchmarks/seed` — Idempotently seed `benchmark/questions.json` into PostgreSQL.
+- `POST /api/v1/benchmarks/run` — Run `BM25` / `VECTOR` / `HYBRID_RRF` benchmark suite computing `Recall@5`, `Recall@10`, `MRR`, and latency.
+- `GET /api/v1/benchmarks/results` — Historical benchmark evaluation runs.
