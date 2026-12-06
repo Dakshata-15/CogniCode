@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 from typing import Any
+import xml.etree.ElementTree as ET
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -548,41 +549,337 @@ def _diagnose_maven_bootstrap(
     return "[Maven Bootstrap Diagnostic]\n" + "\n".join(f"- {n}" for n in notes)
 
 
-def _classify_execution_outcome(
+_ENV_FAILURE_PHRASES = (
+    "could not find a valid docker environment",
+    "dockerclientfactory",
+    "dockercomposelifecyclemanager",
+    "docker compose",
+    "dockercli",
+    "port is already allocated",
+    "address already in use",
+    "cannotgetjdbcconnectionexception",
+    "failed to obtain jdbc connection",
+    "psqlexception",
+    "password authentication failed",
+    "communicationsexception",
+    "communications link failure",
+    "sqltransientconnectionexception",
+    "exception during pool initialization",
+    "connection refused",
+    "redisconnectionfailureexception",
+    "mongosocketopenexception",
+    "unknownhostexception",
+    "failed to execute database script",
+)
+
+_ASSERTION_FAILURE_INDICATORS = (
+    "assertionerror",
+    "assertionfailederror",
+    "comparisonfailure",
+    "multiplefailureserror",
+)
+
+
+def _extract_deepest_caused_by(text: str) -> str | None:
+    """Return the innermost 'Caused by: ...' exception line or first meaningful error line."""
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    caused_by = [ln for ln in lines if ln.startswith("Caused by:")]
+    if caused_by:
+        return caused_by[-1][:400]
+    for ln in lines:
+        if not ln.startswith("at ") and not ln.startswith("..."):
+            return ln[:400]
+    return lines[0][:400] if lines else None
+
+
+def _collect_junit_xml_reports(
+    exec_dir: Path,
+    settings: Settings,
+) -> tuple[dict[str, int | None] | None, list[dict[str, Any]]]:
+    """Parse Surefire / Failsafe / Gradle JUnit XML reports inside the sandbox directory."""
+    report_dirs = [
+        exec_dir / "target" / "surefire-reports",
+        exec_dir / "target" / "failsafe-reports",
+        exec_dir / "build" / "test-results" / "test",
+    ]
+    xml_files: list[Path] = []
+    seen_paths: set[Path] = set()
+    for rdir in report_dirs:
+        if not rdir.is_dir():
+            continue
+        for xf in sorted(rdir.glob("TEST-*.xml")):
+            resolved = xf.resolve()
+            if resolved not in seen_paths:
+                seen_paths.add(resolved)
+                xml_files.append(xf)
+
+    if not xml_files:
+        return None, []
+
+    total = 0
+    failures = 0
+    errors = 0
+    skipped = 0
+    failing_tests: list[dict[str, Any]] = []
+
+    for xf in xml_files:
+        try:
+            tree = ET.parse(xf)
+            root = tree.getroot()
+        except (ET.ParseError, OSError):
+            continue
+
+        suites = [root] if root.tag == "testsuite" else root.findall(".//testsuite")
+        for suite in suites:
+            total += int(suite.attrib.get("tests", 0) or 0)
+            failures += int(suite.attrib.get("failures", 0) or 0)
+            errors += int(suite.attrib.get("errors", 0) or 0)
+            skipped += int(suite.attrib.get("skipped", 0) or 0)
+
+            for case in suite.findall("testcase"):
+                classname = (case.attrib.get("classname") or "").strip()
+                case_name = (case.attrib.get("name") or "").strip()
+                fq_name = f"{classname}.{case_name}".strip(".") or case_name or "unknown_test"
+                for kind in ("failure", "error"):
+                    node = case.find(kind)
+                    if node is None:
+                        continue
+                    raw_msg = _sanitize_output(node.attrib.get("message") or "", settings, max_chars=400)
+                    raw_body = _sanitize_output(node.text or "", settings, max_chars=4000)
+                    root_cause = _extract_deepest_caused_by(raw_body) or (raw_msg or None)
+                    if len(failing_tests) < 25:
+                        failing_tests.append(
+                            {
+                                "test_name": fq_name,
+                                "kind": kind,
+                                "exception_type": node.attrib.get("type"),
+                                "message": raw_msg[:320] if raw_msg else None,
+                                "root_cause": root_cause[:400] if root_cause else None,
+                            }
+                        )
+
+    passed = max(0, total - failures - errors - skipped)
+    return (
+        {
+            "total": total,
+            "passed": passed,
+            "failures": failures,
+            "errors": errors,
+            "skipped": skipped,
+        },
+        failing_tests,
+    )
+
+
+def _parse_console_test_summary(
+    profile_key: str,
+    raw_stdout: str,
+    raw_stderr: str,
+) -> dict[str, int | None] | None:
+    """Fallback console summary parser when XML test reports are unavailable."""
+    combined = f"{raw_stdout}\n{raw_stderr}"
+    if profile_key == "maven_test":
+        matches = re.findall(
+            r"Tests run:\s*(\d+),\s*Failures:\s*(\d+),\s*Errors:\s*(\d+)(?:,\s*Skipped:\s*(\d+))?",
+            combined,
+        )
+        if not matches:
+            return None
+        last = matches[-1]
+        total = int(last[0])
+        failures = int(last[1])
+        errors = int(last[2])
+        skipped = int(last[3] or 0)
+        return {
+            "total": total,
+            "passed": max(0, total - failures - errors - skipped),
+            "failures": failures,
+            "errors": errors,
+            "skipped": skipped,
+        }
+
+    if profile_key == "pytest":
+        passed_m = re.search(r"(\d+)\s+passed", combined)
+        failed_m = re.search(r"(\d+)\s+failed", combined)
+        error_m = re.search(r"(\d+)\s+errors?", combined)
+        skipped_m = re.search(r"(\d+)\s+skipped", combined)
+        if not any((passed_m, failed_m, error_m, skipped_m)):
+            return None
+        passed = int(passed_m.group(1)) if passed_m else 0
+        failures = int(failed_m.group(1)) if failed_m else 0
+        errors = int(error_m.group(1)) if error_m else 0
+        skipped = int(skipped_m.group(1)) if skipped_m else 0
+        return {
+            "total": passed + failures + errors + skipped,
+            "passed": passed,
+            "failures": failures,
+            "errors": errors,
+            "skipped": skipped,
+        }
+
+    if profile_key == "gradle_test":
+        m = re.search(
+            r"(\d+)\s+tests?\s+completed(?:,\s*(\d+)\s+failed)?(?:,\s*(\d+)\s+skipped)?",
+            combined,
+        )
+        if not m:
+            return None
+        total = int(m.group(1))
+        failures = int(m.group(2) or 0)
+        skipped = int(m.group(3) or 0)
+        return {
+            "total": total,
+            "passed": max(0, total - failures - skipped),
+            "failures": failures,
+            "errors": 0,
+            "skipped": skipped,
+        }
+
+    return None
+
+
+def _has_environment_failure_signal(
+    combined_lower: str,
+    failing_tests: list[dict[str, Any]],
+) -> bool:
+    """Detect whether failures stem from external infrastructure rather than test assertions."""
+    if any(phrase in combined_lower for phrase in _ENV_FAILURE_PHRASES):
+        return True
+    for item in failing_tests:
+        blob = " ".join(
+            str(item.get(k) or "") for k in ("exception_type", "message", "root_cause")
+        ).lower()
+        if any(phrase in blob for phrase in _ENV_FAILURE_PHRASES):
+            return True
+    return False
+
+
+def _has_assertion_failure_signal(
+    test_summary: dict[str, int | None] | None,
+    failing_tests: list[dict[str, Any]],
+) -> bool:
+    if test_summary and (test_summary.get("failures") or 0) > 0:
+        return True
+    for item in failing_tests:
+        if item.get("kind") == "failure":
+            return True
+        ex = str(item.get("exception_type") or "").lower()
+        if any(ind in ex for ind in _ASSERTION_FAILURE_INDICATORS):
+            return True
+    return False
+
+
+def _build_environment_reason(
+    test_summary: dict[str, int | None] | None,
+    failing_tests: list[dict[str, Any]],
+    combined_lower: str,
+) -> str:
+    """Explain external infrastructure failures (Docker Compose, port conflicts, DB auth/connectivity)."""
+    summary_prefix = ""
+    if test_summary and test_summary.get("total") is not None:
+        summary_prefix = (
+            f"Tests run: {test_summary['total']}, "
+            f"Passed: {test_summary.get('passed', 0)}, "
+            f"Failures: {test_summary.get('failures', 0)}, "
+            f"Errors: {test_summary.get('errors', 0)}. "
+        )
+
+    causes = [
+        str(t.get("root_cause") or t.get("message") or "")
+        for t in failing_tests
+        if (t.get("root_cause") or t.get("message"))
+        and "applicationcontext failure threshold" not in str(t.get("message") or "").lower()
+    ]
+    cause_text = causes[0] if causes else ""
+    evidence_lower = (
+        combined_lower
+        + " "
+        + " ".join(
+            f"{t.get('test_name') or ''} {t.get('exception_type') or ''} {t.get('message') or ''} {t.get('root_cause') or ''}"
+            for t in failing_tests
+        ).lower()
+    )
+
+    if "password authentication failed" in evidence_lower or (
+        "postgres" in evidence_lower and "psqlexception" in evidence_lower
+    ):
+        hint = (
+            "External PostgreSQL / Docker Compose authentication or port-5432 conflict "
+            "(for example, a local host PostgreSQL instance already listening on port 5432 intercepted "
+            "connections intended for the Docker Compose postgres container)."
+        )
+        return f"{summary_prefix}{hint}" + (f" Root cause: {cause_text}" if cause_text else "")
+
+    if "docker" in evidence_lower or "testcontainers" in evidence_lower:
+        hint = "External Docker / Docker Compose or container service dependency failed during test context startup."
+        return f"{summary_prefix}{hint}" + (f" Root cause: {cause_text}" if cause_text else "")
+
+    return (
+        f"{summary_prefix}External infrastructure or database service unavailable during test execution."
+        + (f" Root cause: {cause_text}" if cause_text else "")
+    )
+
+
+def _classify_test_result(
     profile_key: str,
     returncode: int,
     stdout: str,
     stderr: str,
-) -> str:
-    """Classify subprocess exit code + output into explicit UI result states."""
+    test_summary: dict[str, int | None] | None = None,
+    failing_tests: list[dict[str, Any]] | None = None,
+) -> tuple[str, str]:
+    """Classify subprocess exit code, console output, and JUnit/Surefire reports into status + reason."""
     combined = f"{stdout}\n{stderr}".lower()
+    failed_items = failing_tests or []
+
     if profile_key == "pytest":
         if returncode == 0:
-            return "PASSED"
+            passed_cnt = (test_summary or {}).get("passed")
+            return (
+                "PASSED",
+                f"All tests passed ({passed_cnt} passed)." if passed_cnt is not None else "All tests passed.",
+            )
         if returncode == 5 or "no tests ran" in combined or "collected 0 items" in combined:
-            return "NO_TESTS_COLLECTED"
+            return "NO_TESTS_COLLECTED", "Pytest collected 0 tests (exit code 5)."
         if returncode in {3, 4}:
-            return "CONFIGURATION_ERROR"
-        return "TESTS_FAILED"
+            return "CONFIGURATION_ERROR", f"Pytest configuration or CLI usage error (exit code {returncode})."
+        if not _has_assertion_failure_signal(test_summary, failed_items) and _has_environment_failure_signal(
+            combined, failed_items
+        ):
+            return "ENVIRONMENT_ERROR", _build_environment_reason(test_summary, failed_items, combined)
+        return "TESTS_FAILED", "One or more pytest tests or assertions failed."
 
     if profile_key == "maven_test":
         if returncode == 0:
             if "there are no tests to run" in combined:
-                return "NO_TESTS_COLLECTED"
-            return "PASSED"
+                return "NO_TESTS_COLLECTED", "Maven reported no tests to run."
+            total = (test_summary or {}).get("total")
+            return (
+                "PASSED",
+                f"All {total} Maven tests passed." if total is not None else "All Maven tests passed.",
+            )
         if (
             "java_home environment variable is not defined correctly" in combined
-            or "java_home" in combined and "is not defined" in combined
+            or ("java_home" in combined and "is not defined" in combined)
             or "no compiler is provided" in combined
             or "non-resolvable parent pom" in combined
             or "failed to read artifact descriptor" in combined
             or "cannot start maven from wrapper" in combined
         ):
-            return "CONFIGURATION_ERROR"
-        if _is_maven_null_logger_failure(stderr) or "classworlds" in combined and "exception" in combined:
-            return "EXECUTION_ERROR"
+            return "CONFIGURATION_ERROR", "Maven or JDK environment configuration is invalid."
+        if _is_maven_null_logger_failure(stderr) or ("classworlds" in combined and "exception" in combined):
+            return (
+                "EXECUTION_ERROR",
+                "Maven failed during bootstrap before SLF4J logger initialization.",
+            )
         if "no tests were executed" in combined or "there are no tests to run" in combined:
-            return "NO_TESTS_COLLECTED"
+            return "NO_TESTS_COLLECTED", "Maven executed 0 tests."
+
+        has_assertions = _has_assertion_failure_signal(test_summary, failed_items)
+        has_env = _has_environment_failure_signal(combined, failed_items)
+        if not has_assertions and has_env:
+            return "ENVIRONMENT_ERROR", _build_environment_reason(test_summary, failed_items, combined)
+
         if (
             "there are test failures" in combined
             or "[error] failures:" in combined
@@ -590,29 +887,56 @@ def _classify_execution_outcome(
             or bool(re.search(r"tests run:\s*\d+,\s*failures:\s*[1-9]", combined))
             or bool(re.search(r"tests run:\s*\d+,\s*failures:\s*\d+,\s*errors:\s*[1-9]", combined))
             or ("maven-surefire-plugin" in combined and "tests run:" in combined)
+            or (test_summary and ((test_summary.get("failures") or 0) > 0 or (test_summary.get("errors") or 0) > 0))
         ):
-            return "TESTS_FAILED"
-        return "EXECUTION_ERROR"
+            if test_summary and test_summary.get("total") is not None:
+                return (
+                    "TESTS_FAILED",
+                    f"Maven tests failed (Tests run: {test_summary['total']}, "
+                    f"Failures: {test_summary.get('failures', 0)}, "
+                    f"Errors: {test_summary.get('errors', 0)}).",
+                )
+            return "TESTS_FAILED", "Maven Surefire reported test failures."
+        return "EXECUTION_ERROR", f"Maven exited with code {returncode} without completing test execution."
 
     if profile_key == "gradle_test":
         if returncode == 0:
-            return "PASSED"
+            return "PASSED", "All Gradle tests passed."
         if "no tests found" in combined:
-            return "NO_TESTS_COLLECTED"
+            return "NO_TESTS_COLLECTED", "Gradle found no tests to run."
         if "java_home" in combined or "could not determine java version" in combined:
-            return "CONFIGURATION_ERROR"
+            return "CONFIGURATION_ERROR", "Gradle/JDK JAVA_HOME configuration error."
+        if not _has_assertion_failure_signal(test_summary, failed_items) and _has_environment_failure_signal(
+            combined, failed_items
+        ):
+            return "ENVIRONMENT_ERROR", _build_environment_reason(test_summary, failed_items, combined)
         if "there were failing tests" in combined or "test failed" in combined:
-            return "TESTS_FAILED"
-        return "EXECUTION_ERROR"
+            return "TESTS_FAILED", "Gradle reported failing tests."
+        return "EXECUTION_ERROR", f"Gradle exited with code {returncode}."
 
     # npm_test
     if returncode == 0:
-        return "PASSED"
-    if "no test specified" in combined or "missing script: \"test\"" in combined:
-        return "NO_TESTS_COLLECTED"
+        return "PASSED", "All NPM tests passed."
+    if "no test specified" in combined or 'missing script: "test"' in combined:
+        return "NO_TESTS_COLLECTED", "package.json defines no runnable test script."
     if "missing script" in combined:
-        return "CONFIGURATION_ERROR"
-    return "TESTS_FAILED"
+        return "CONFIGURATION_ERROR", "Missing NPM test script in package.json."
+    if not _has_assertion_failure_signal(test_summary, failed_items) and _has_environment_failure_signal(
+        combined, failed_items
+    ):
+        return "ENVIRONMENT_ERROR", _build_environment_reason(test_summary, failed_items, combined)
+    return "TESTS_FAILED", "NPM test script failed."
+
+
+def _classify_execution_outcome(
+    profile_key: str,
+    returncode: int,
+    stdout: str,
+    stderr: str,
+) -> str:
+    """Classify subprocess exit code + output into explicit UI result states."""
+    status_code, _ = _classify_test_result(profile_key, returncode, stdout, stderr)
+    return status_code
 
 
 async def preview_sandboxed_tests(
@@ -712,6 +1036,9 @@ async def run_sandboxed_tests(
 
         exe = cmd[0]
         if not Path(exe).is_file() and shutil.which(exe) is None:
+            missing_msg = (
+                f"Required executable '{exe}' for profile '{profile_key}' is not installed or not on PATH on this host."
+            )
             return {
                 "runner_profile": profile_key,
                 "detected_project_type": detection.detected_project_type,
@@ -719,11 +1046,12 @@ async def run_sandboxed_tests(
                 "working_directory": working_dir_label,
                 "applied_patch_files": applied_files,
                 "status": "CONFIGURATION_ERROR",
+                "status_reason": missing_msg,
+                "test_summary": None,
+                "failing_tests": [],
                 "exit_code": None,
                 "stdout": "",
-                "stderr": (
-                    f"Required executable '{exe}' for profile '{profile_key}' is not installed or not on PATH on this host."
-                ),
+                "stderr": missing_msg,
                 "duration_ms": round((time.perf_counter() - t0) * 1000.0, 2),
                 "executed_at": executed_at,
                 "actually_executed": False,
@@ -737,8 +1065,15 @@ async def run_sandboxed_tests(
             duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             raw_out = proc.stdout or ""
             raw_err = proc.stderr or ""
-            classified = _classify_execution_outcome(
-                profile_key, proc.returncode, raw_out, raw_err
+            xml_summary, xml_failing = _collect_junit_xml_reports(exec_dir, cfg)
+            test_summary = xml_summary or _parse_console_test_summary(profile_key, raw_out, raw_err)
+            classified, status_reason = _classify_test_result(
+                profile_key,
+                proc.returncode,
+                raw_out,
+                raw_err,
+                test_summary=test_summary,
+                failing_tests=xml_failing,
             )
             if (
                 profile_key == "maven_test"
@@ -750,6 +1085,13 @@ async def run_sandboxed_tests(
                     cloned.local_path, exec_dir, sandbox_env, raw_out, raw_err
                 )
                 raw_err = f"{raw_err.rstrip()}\n\n{diag}".strip()
+            elif xml_failing and proc.returncode != 0:
+                detail_lines = [
+                    f"- {item['test_name']} [{item['kind'].upper()}]: {item.get('root_cause') or item.get('message') or 'Unknown failure'}"
+                    for item in xml_failing[:10]
+                ]
+                report_block = "[Surefire / Test Report Failure Details]\n" + "\n".join(detail_lines)
+                raw_err = f"{raw_err.rstrip()}\n\n{report_block}".strip() if raw_err.strip() else report_block
 
             out_clean = _sanitize_output(raw_out, cfg)
             err_clean = _sanitize_output(raw_err, cfg)
@@ -760,6 +1102,9 @@ async def run_sandboxed_tests(
                 "working_directory": working_dir_label,
                 "applied_patch_files": applied_files,
                 "status": classified,
+                "status_reason": status_reason,
+                "test_summary": test_summary,
+                "failing_tests": xml_failing,
                 "exit_code": proc.returncode,
                 "stdout": out_clean,
                 "stderr": err_clean,
@@ -779,6 +1124,9 @@ async def run_sandboxed_tests(
                 "working_directory": working_dir_label,
                 "applied_patch_files": applied_files,
                 "status": "TIMEOUT",
+                "status_reason": timeout_msg,
+                "test_summary": None,
+                "failing_tests": [],
                 "exit_code": None,
                 "stdout": out_clean,
                 "stderr": err_clean,
@@ -787,6 +1135,7 @@ async def run_sandboxed_tests(
                 "actually_executed": True,
             }
         except OSError as exc:
+            start_err = f"Failed to start process ({type(exc).__name__}): {exc}"
             return {
                 "runner_profile": profile_key,
                 "detected_project_type": detection.detected_project_type,
@@ -794,9 +1143,12 @@ async def run_sandboxed_tests(
                 "working_directory": working_dir_label,
                 "applied_patch_files": applied_files,
                 "status": "EXECUTION_ERROR",
+                "status_reason": start_err,
+                "test_summary": None,
+                "failing_tests": [],
                 "exit_code": None,
                 "stdout": "",
-                "stderr": f"Failed to start process ({type(exc).__name__}): {exc}",
+                "stderr": start_err,
                 "duration_ms": round((time.perf_counter() - t0) * 1000.0, 2),
                 "executed_at": executed_at,
                 "actually_executed": False,

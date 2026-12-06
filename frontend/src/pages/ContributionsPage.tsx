@@ -43,6 +43,10 @@ const TEST_STATUS_META: Record<TestRunStatus, { label: string; classes: string }
     label: "TESTS FAILED",
     classes: "bg-rose-500/15 text-rose-500",
   },
+  ENVIRONMENT_ERROR: {
+    label: "ENVIRONMENT ERROR",
+    classes: "bg-orange-500/15 text-orange-400",
+  },
   NO_TESTS_COLLECTED: {
     label: "NO TESTS COLLECTED",
     classes: "bg-amber-500/15 text-amber-500",
@@ -1063,6 +1067,72 @@ export function ContributionsPage() {
                             <span>Workdir: {run.working_directory}</span>
                           )}
                         </div>
+                        {run.test_summary && run.test_summary.total !== null && (
+                          <div className="flex flex-wrap gap-2 font-mono text-[10px]">
+                            <span className="rounded bg-surface-1 px-2 py-0.5 text-ink-primary">
+                              Tests run: {run.test_summary.total}
+                            </span>
+                            <span className="rounded bg-emerald-500/10 px-2 py-0.5 text-emerald-500">
+                              Passed: {run.test_summary.passed ?? 0}
+                            </span>
+                            <span className="rounded bg-rose-500/10 px-2 py-0.5 text-rose-500">
+                              Failures: {run.test_summary.failures ?? 0}
+                            </span>
+                            <span className="rounded bg-orange-500/10 px-2 py-0.5 text-orange-400">
+                              Errors: {run.test_summary.errors ?? 0}
+                            </span>
+                            <span className="rounded bg-surface-1 px-2 py-0.5 text-ink-muted">
+                              Skipped: {run.test_summary.skipped ?? 0}
+                            </span>
+                          </div>
+                        )}
+                        {run.status_reason && (
+                          <div
+                            className={`rounded border px-2.5 py-1.5 text-[11px] ${
+                              run.status === "PASSED"
+                                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-500"
+                                : run.status === "ENVIRONMENT_ERROR"
+                                ? "border-orange-500/30 bg-orange-500/10 text-orange-400"
+                                : "border-rose-500/30 bg-rose-500/10 text-rose-500"
+                            }`}
+                          >
+                            {run.status_reason}
+                          </div>
+                        )}
+                        {(run.failing_tests ?? []).length > 0 && (
+                          <div className="rounded border border-border-subtle bg-surface-1 p-2.5 space-y-1.5 text-[11px]">
+                            <div className="font-semibold text-ink-primary">
+                              Failing / Errored Tests ({(run.failing_tests ?? []).length})
+                            </div>
+                            <ul className="space-y-1.5">
+                              {(run.failing_tests ?? []).map((ft, ftIdx) => (
+                                <li
+                                  key={`${ft.test_name}-${ftIdx}`}
+                                  className="rounded border border-border-subtle bg-surface-0 px-2 py-1.5 space-y-0.5"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
+                                    <span className="text-ink-primary font-semibold">
+                                      {ft.test_name}
+                                    </span>
+                                    <span className="rounded bg-rose-500/10 px-1.5 py-0.5 uppercase text-rose-400">
+                                      {ft.kind}
+                                    </span>
+                                  </div>
+                                  {ft.exception_type && (
+                                    <div className="font-mono text-[10px] text-ink-muted">
+                                      {ft.exception_type}
+                                    </div>
+                                  )}
+                                  {(ft.root_cause || ft.message) && (
+                                    <div className="font-mono text-[10px] text-ink-secondary break-all">
+                                      {ft.root_cause || ft.message}
+                                    </div>
+                                  )}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
                         {(run.stdout || run.stderr) && (
                           <pre className="max-h-40 overflow-auto rounded bg-surface-1 p-2 text-[11px] font-mono text-ink-secondary">
                             {run.stdout}

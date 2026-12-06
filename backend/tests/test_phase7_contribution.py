@@ -1077,3 +1077,135 @@ async def test_maven_wrapper_windows_non_ascii_slf4j_diagnostics_timeout_and_pre
     assert "Partial stderr trace" in to_res["stderr"]
     assert "timed out after 5 seconds" in to_res["stderr"]
     assert "demo" in (maven_git / "pom.xml").read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_environment_error_classification_docker_compose_and_postgres_surefire_reports(
+    tmp_path: Path,
+) -> None:
+    """Verify Docker Compose / PostgreSQL context init failures classify as ENVIRONMENT_ERROR with full report counts."""
+    maven_git = tmp_path / "petclinic_like_repo"
+    maven_git.mkdir()
+    _run_git(maven_git, "init", "-b", "main")
+    _run_git(maven_git, "config", "user.email", "test@cognicode.local")
+    _run_git(maven_git, "config", "user.name", "CogniCode Test")
+    (maven_git / "pom.xml").write_text(
+        "<project><modelVersion>4.0.0</modelVersion><groupId>com.example</groupId>"
+        "<artifactId>petclinic-sim</artifactId><version>1.0.0</version></project>\n",
+        encoding="utf-8",
+    )
+    (maven_git / "mvnw").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    (maven_git / "mvnw.cmd").write_text("@echo off\r\nexit /b 1\r\n", encoding="utf-8")
+    _run_git(maven_git, "add", ".")
+    _run_git(maven_git, "commit", "-m", "initial maven sim repo")
+
+    dummy_repo = Repository(
+        id=uuid.uuid4(),
+        url="https://github.com/cognicode-verify/petclinic-sim",
+        owner="cognicode-verify",
+        name="petclinic-sim",
+        default_branch="main",
+    )
+    cfg = Settings(repo_storage_dir=tmp_path / "sandbox_tmp")
+
+    # 1. Realistic Surefire XML reports: 81 passing unit/integration tests + 2 PostgresIntegrationTests errors
+    passing_xml = '<testsuite name="org.springframework.samples.petclinic.OwnerTests" tests="81" failures="0" errors="0" skipped="0"></testsuite>'
+    postgres_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="org.springframework.samples.petclinic.PostgresIntegrationTests" tests="2" failures="0" errors="2" skipped="0">
+  <testcase name="findAll" classname="org.springframework.samples.petclinic.PostgresIntegrationTests" time="0.018">
+    <error message="Failed to load ApplicationContext for [WebMergedContextConfiguration]" type="java.lang.IllegalStateException"><![CDATA[java.lang.IllegalStateException: Failed to load ApplicationContext
+\tat org.springframework.test.context.cache.DefaultCacheAwareContextLoaderDelegate.loadContext(DefaultCacheAwareContextLoaderDelegate.java:160)
+Caused by: org.springframework.jdbc.CannotGetJdbcConnectionException: Failed to obtain JDBC Connection
+Caused by: org.postgresql.util.PSQLException: FATAL: password authentication failed for user "petclinic"
+]]></error>
+  </testcase>
+  <testcase name="ownerDetails" classname="org.springframework.samples.petclinic.PostgresIntegrationTests" time="0.001">
+    <error message="ApplicationContext failure threshold (1) exceeded" type="java.lang.IllegalStateException"><![CDATA[java.lang.IllegalStateException: ApplicationContext failure threshold (1) exceeded
+]]></error>
+  </testcase>
+</testsuite>"""
+
+    def fake_pg_fail_run(cmd, cwd, timeout_seconds, env=None):
+        reports_dir = Path(cwd) / "target" / "surefire-reports"
+        reports_dir.mkdir(parents=True, exist_ok=True)
+        (reports_dir / "TEST-OwnerTests.xml").write_text(passing_xml, encoding="utf-8")
+        (reports_dir / "TEST-PostgresIntegrationTests.xml").write_text(postgres_xml, encoding="utf-8")
+        return subprocess.CompletedProcess(
+            args=cmd,
+            returncode=1,
+            stdout=(
+                "[INFO] DockerComposeLifecycleManager : Using Docker Compose file docker-compose.yml\n"
+                "[ERROR] Tests run: 83, Failures: 0, Errors: 2, Skipped: 0\n"
+                "[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.6.1:test\n"
+            ),
+            stderr="",
+        )
+
+    with patch("app.contribution.test_runner._run_subprocess_sync", side_effect=fake_pg_fail_run):
+        env_res = await run_sandboxed_tests(
+            repo=dummy_repo,
+            runner_profile="maven_test",
+            settings=cfg,
+            clone_url_override=str(maven_git),
+        )
+
+    assert env_res["status"] == "ENVIRONMENT_ERROR"
+    assert env_res["test_summary"] == {
+        "total": 83,
+        "passed": 81,
+        "failures": 0,
+        "errors": 2,
+        "skipped": 0,
+    }
+    assert len(env_res["failing_tests"]) == 2
+    assert env_res["failing_tests"][0]["test_name"] == "org.springframework.samples.petclinic.PostgresIntegrationTests.findAll"
+    assert "PSQLException: FATAL: password authentication failed" in env_res["failing_tests"][0]["root_cause"]
+    assert "5432" in env_res["status_reason"] or "PostgreSQL" in env_res["status_reason"]
+    assert "Tests run: 83" in env_res["status_reason"]
+
+    # 2. Docker Compose startup failure without Surefire XML -> ENVIRONMENT_ERROR
+    docker_proc = subprocess.CompletedProcess(
+        args=["mvnw.cmd", "test"],
+        returncode=1,
+        stdout="[ERROR] DockerComposeLifecycleManager: docker compose up failed: Bind for 0.0.0.0:5432 failed: port is already allocated",
+        stderr="",
+    )
+    with patch("app.contribution.test_runner._run_subprocess_sync", return_value=docker_proc):
+        docker_res = await run_sandboxed_tests(
+            repo=dummy_repo,
+            runner_profile="maven_test",
+            settings=cfg,
+            clone_url_override=str(maven_git),
+        )
+    assert docker_res["status"] == "ENVIRONMENT_ERROR"
+    assert "docker" in docker_res["status_reason"].lower()
+
+    # 3. Genuine assertion failure (<failure> + AssertionError) must remain TESTS_FAILED
+    assertion_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="org.springframework.samples.petclinic.OwnerTests" tests="10" failures="1" errors="0" skipped="0">
+  <testcase name="testOwnerAge" classname="org.springframework.samples.petclinic.OwnerTests" time="0.010">
+    <failure message="expected: &lt;5&gt; but was: &lt;4&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: expected: &lt;5&gt; but was: &lt;4&gt;</failure>
+  </testcase>
+</testsuite>"""
+
+    def fake_assert_fail(cmd, cwd, timeout_seconds, env=None):
+        reports_dir = Path(cwd) / "target" / "surefire-reports"
+        reports_dir.mkdir(parents=True, exist_ok=True)
+        (reports_dir / "TEST-OwnerTests.xml").write_text(assertion_xml, encoding="utf-8")
+        return subprocess.CompletedProcess(
+            args=cmd,
+            returncode=1,
+            stdout="[ERROR] Tests run: 10, Failures: 1, Errors: 0, Skipped: 0",
+            stderr="",
+        )
+
+    with patch("app.contribution.test_runner._run_subprocess_sync", side_effect=fake_assert_fail):
+        fail_res = await run_sandboxed_tests(
+            repo=dummy_repo,
+            runner_profile="maven_test",
+            settings=cfg,
+            clone_url_override=str(maven_git),
+        )
+    assert fail_res["status"] == "TESTS_FAILED"
+    assert fail_res["test_summary"]["failures"] == 1
+    assert fail_res["failing_tests"][0]["kind"] == "failure"

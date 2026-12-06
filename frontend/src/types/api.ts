@@ -644,10 +644,27 @@ export interface PatchFileItem {
 export type TestRunStatus =
   | "PASSED"
   | "TESTS_FAILED"
+  | "ENVIRONMENT_ERROR"
   | "NO_TESTS_COLLECTED"
   | "CONFIGURATION_ERROR"
   | "EXECUTION_ERROR"
   | "TIMEOUT";
+
+export interface TestSummaryCounts {
+  total: number | null;
+  passed: number | null;
+  failures: number | null;
+  errors: number | null;
+  skipped: number | null;
+}
+
+export interface FailingTestDetail {
+  test_name: string;
+  kind: "failure" | "error";
+  exception_type: string | null;
+  message: string | null;
+  root_cause: string | null;
+}
 
 export interface TestProfileOption {
   profile: string;
@@ -678,6 +695,9 @@ export interface TestExecutionRun {
   working_directory?: string;
   applied_patch_files: string[];
   status: TestRunStatus;
+  status_reason?: string;
+  test_summary?: TestSummaryCounts | null;
+  failing_tests?: FailingTestDetail[];
   exit_code: number | null;
   stdout: string;
   stderr: string;
