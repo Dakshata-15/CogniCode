@@ -641,11 +641,43 @@ export interface PatchFileItem {
   rationale: string;
 }
 
+export type TestRunStatus =
+  | "PASSED"
+  | "TESTS_FAILED"
+  | "NO_TESTS_COLLECTED"
+  | "CONFIGURATION_ERROR"
+  | "EXECUTION_ERROR"
+  | "TIMEOUT";
+
+export interface TestProfileOption {
+  profile: string;
+  label: string;
+  supports_paths: boolean;
+  compatible: boolean;
+  reason: string | null;
+  planned_command: string;
+}
+
+export interface TestExecutionPreviewResponse {
+  repository_id: string;
+  detected_project_type: string;
+  detected_systems: string[];
+  recommended_profile: string;
+  selected_profile: string;
+  compatible: boolean;
+  incompatibility_reason: string | null;
+  planned_command: string;
+  working_directory: string;
+  available_profiles: TestProfileOption[];
+}
+
 export interface TestExecutionRun {
   runner_profile: string;
+  detected_project_type?: string;
   command: string;
+  working_directory?: string;
   applied_patch_files: string[];
-  status: "passed" | "failed" | "error" | "unavailable";
+  status: TestRunStatus;
   exit_code: number | null;
   stdout: string;
   stderr: string;

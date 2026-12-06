@@ -33,6 +33,7 @@ import type {
   SyncEvent,
   SyncStatusResponse,
   SyncTriggerResponse,
+  TestExecutionPreviewResponse,
   UpdateCheckResponse,
 } from "../types/api";
 
@@ -280,6 +281,14 @@ export const apiClient = {
       `/repositories/${repoId}/contributions/${contributionId}/patch/reject`,
       { method: "POST" }
     ),
+  previewContributionTests: (repoId: string, runnerProfile?: string) => {
+    const suffix = runnerProfile
+      ? `?runner_profile=${encodeURIComponent(runnerProfile)}`
+      : "";
+    return request<TestExecutionPreviewResponse>(
+      `/repositories/${repoId}/tests/preview${suffix}`
+    );
+  },
   runContributionTests: (
     repoId: string,
     contributionId: string,

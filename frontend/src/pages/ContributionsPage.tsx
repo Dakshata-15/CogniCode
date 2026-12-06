@@ -30,7 +30,36 @@ import type {
   ProposalActionType,
   ProposalStatus,
   Repository,
+  TestExecutionPreviewResponse,
+  TestRunStatus,
 } from "../types/api";
+
+const TEST_STATUS_META: Record<TestRunStatus, { label: string; classes: string }> = {
+  PASSED: {
+    label: "PASSED",
+    classes: "bg-emerald-500/15 text-emerald-500",
+  },
+  TESTS_FAILED: {
+    label: "TESTS FAILED",
+    classes: "bg-rose-500/15 text-rose-500",
+  },
+  NO_TESTS_COLLECTED: {
+    label: "NO TESTS COLLECTED",
+    classes: "bg-amber-500/15 text-amber-500",
+  },
+  CONFIGURATION_ERROR: {
+    label: "CONFIGURATION ERROR",
+    classes: "bg-amber-500/15 text-amber-500",
+  },
+  EXECUTION_ERROR: {
+    label: "EXECUTION ERROR",
+    classes: "bg-rose-500/15 text-rose-500",
+  },
+  TIMEOUT: {
+    label: "TIMEOUT",
+    classes: "bg-rose-500/15 text-rose-500",
+  },
+};
 
 const PROPOSAL_STATUS_META: Record<ProposalStatus, { label: string; classes: string }> = {
   PENDING_APPROVAL: {
@@ -110,7 +139,8 @@ export function ContributionsPage() {
   const [patchGuidance, setPatchGuidance] = useState("");
   const [selectedDiffIdx, setSelectedDiffIdx] = useState(0);
 
-  const [runnerProfile, setRunnerProfile] = useState("pytest");
+  const [runnerProfile, setRunnerProfile] = useState("maven_test");
+  const [testPreview, setTestPreview] = useState<TestExecutionPreviewResponse | null>(null);
   const [targetTestPaths, setTargetTestPaths] = useState("");
   const [applyPatchInTests, setApplyPatchInTests] = useState(true);
   const [draftPr, setDraftPr] = useState(true);
@@ -161,12 +191,41 @@ export function ContributionsPage() {
     setDetail(null);
     setError(null);
     setNotice(null);
+    setTargetTestPaths("");
     if (selectedRepoId) {
       refreshHistory(selectedRepoId);
+      apiClient
+        .previewContributionTests(selectedRepoId)
+        .then((preview) => {
+          setTestPreview(preview);
+          setRunnerProfile(preview.recommended_profile);
+        })
+        .catch(() => setTestPreview(null));
     } else {
       setHistory([]);
+      setTestPreview(null);
     }
   }, [selectedRepoId]);
+
+  const selectedProfileInfo = useMemo(() => {
+    if (!testPreview) return null;
+    return (
+      testPreview.available_profiles.find((p) => p.profile === runnerProfile) ?? null
+    );
+  }, [testPreview, runnerProfile]);
+
+  const plannedTestCommand = useMemo(() => {
+    if (!selectedProfileInfo) return "";
+    if (selectedProfileInfo.supports_paths && targetTestPaths.trim()) {
+      const suffix = targetTestPaths
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join(" ");
+      return `${selectedProfileInfo.planned_command} ${suffix}`;
+    }
+    return selectedProfileInfo.planned_command;
+  }, [selectedProfileInfo, targetTestPaths]);
 
   const selectedRepo = useMemo(
     () => repos.find((r) => r.id === selectedRepoId) ?? null,
@@ -261,21 +320,38 @@ export function ContributionsPage() {
 
   async function handleRunTests() {
     if (!selectedRepoId || !detail) return;
+    if (selectedProfileInfo && !selectedProfileInfo.compatible) {
+      setError(
+        selectedProfileInfo.reason ||
+          `Selected profile '${runnerProfile}' is incompatible with ${testPreview?.detected_project_type ?? "this repository"}.`
+      );
+      return;
+    }
     setBusyStep("tests");
     setError(null);
     setNotice(null);
     try {
-      const paths = targetTestPaths
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
+      const paths =
+        selectedProfileInfo?.supports_paths
+          ? targetTestPaths
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : [];
       const res = await apiClient.runContributionTests(selectedRepoId, detail.contribution.id, {
         runner_profile: runnerProfile,
         target_test_paths: paths,
         apply_patch: applyPatchInTests,
       });
       setDetail(res);
-      setNotice("Controlled sandbox test run completed.");
+      const latestRun = res.contribution.test_results_json?.execution_runs?.[0];
+      if (latestRun) {
+        setNotice(
+          `Test run finished with status ${latestRun.status} (${latestRun.command}).`
+        );
+      } else {
+        setNotice("Controlled sandbox test run completed.");
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Test execution failed.");
     } finally {
@@ -853,27 +929,84 @@ export function ContributionsPage() {
                 </div>
 
                 <div className="rounded-md border border-border-subtle bg-surface-0 p-3 space-y-3">
-                  <div className="font-semibold text-ink-primary">Run Allowlisted Test Suite</div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-semibold text-ink-primary">Run Allowlisted Test Suite</div>
+                    {testPreview && (
+                      <span className="rounded bg-surface-2 px-2 py-0.5 font-mono text-[10px] text-ink-secondary">
+                        Detected: {testPreview.detected_project_type}
+                      </span>
+                    )}
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <select
                       aria-label="Test runner profile"
                       value={runnerProfile}
-                      onChange={(e) => setRunnerProfile(e.target.value)}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setRunnerProfile(next);
+                        if (next !== "pytest") setTargetTestPaths("");
+                      }}
                       className="rounded-md border border-border-subtle bg-surface-1 px-2.5 py-1.5 text-xs font-mono"
                     >
-                      <option value="pytest">pytest (Python)</option>
-                      <option value="maven_test">maven_test (Maven)</option>
-                      <option value="gradle_test">gradle_test (Gradle)</option>
-                      <option value="npm_test">npm_test (NPM)</option>
+                      {(testPreview?.available_profiles ?? [
+                        { profile: "maven_test", label: "Maven Test (Java)", compatible: true },
+                        { profile: "gradle_test", label: "Gradle Test (Java/Kotlin)", compatible: true },
+                        { profile: "pytest", label: "Pytest (Python)", compatible: true },
+                        { profile: "npm_test", label: "NPM Test (JavaScript/TypeScript)", compatible: true },
+                      ]).map((opt) => (
+                        <option key={opt.profile} value={opt.profile}>
+                          {opt.profile} — {opt.label}
+                          {!opt.compatible ? " (incompatible)" : ""}
+                        </option>
+                      ))}
                     </select>
                     <input
                       type="text"
                       value={targetTestPaths}
+                      disabled={selectedProfileInfo ? !selectedProfileInfo.supports_paths : runnerProfile !== "pytest"}
                       onChange={(e) => setTargetTestPaths(e.target.value)}
-                      placeholder="Optional pytest test paths (comma-separated)"
-                      className="rounded-md border border-border-subtle bg-surface-1 px-2.5 py-1.5 text-xs font-mono"
+                      placeholder={
+                        runnerProfile === "pytest"
+                          ? "Optional pytest paths (comma-separated)"
+                          : "Path filter only used for pytest"
+                      }
+                      className="rounded-md border border-border-subtle bg-surface-1 px-2.5 py-1.5 text-xs font-mono disabled:opacity-50"
                     />
                   </div>
+
+                  {/* Pre-execution Command & Environment Preview */}
+                  <div className="rounded border border-border-subtle bg-surface-1 p-2.5 space-y-1 text-[11px]">
+                    <div className="flex flex-wrap justify-between gap-2">
+                      <span className="text-ink-muted">Selected profile:</span>
+                      <span className="font-mono text-ink-primary">{runnerProfile}</span>
+                    </div>
+                    <div className="flex flex-wrap justify-between gap-2">
+                      <span className="text-ink-muted">Detected project type:</span>
+                      <span className="font-mono text-ink-primary">
+                        {testPreview?.detected_project_type ?? "Detecting..."}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap justify-between gap-2">
+                      <span className="text-ink-muted">Exact command:</span>
+                      <code className="font-mono text-accent-cyan">
+                        {plannedTestCommand || "Loading..."}
+                      </code>
+                    </div>
+                    <div className="flex flex-wrap justify-between gap-2">
+                      <span className="text-ink-muted">Working directory:</span>
+                      <code className="font-mono text-ink-secondary">
+                        {testPreview?.working_directory ?? "disposable-sandbox-clone/"}
+                      </code>
+                    </div>
+                  </div>
+
+                  {selectedProfileInfo && !selectedProfileInfo.compatible && (
+                    <div className="rounded border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-500">
+                      {selectedProfileInfo.reason}
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="inline-flex items-center gap-1.5 text-ink-secondary cursor-pointer">
                       <input
@@ -886,7 +1019,10 @@ export function ContributionsPage() {
                     <button
                       type="button"
                       onClick={handleRunTests}
-                      disabled={busyStep !== null}
+                      disabled={
+                        busyStep !== null ||
+                        Boolean(selectedProfileInfo && !selectedProfileInfo.compatible)
+                      }
                       className="inline-flex items-center gap-1.5 rounded-md bg-accent-emerald px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-emerald/90 disabled:opacity-50 cursor-pointer"
                     >
                       <Play className={`h-3 w-3 ${busyStep === "tests" ? "animate-spin" : ""}`} />
@@ -899,34 +1035,43 @@ export function ContributionsPage() {
               {executedRuns.length > 0 && (
                 <div className="space-y-2">
                   <div className="font-semibold text-ink-primary">Executed Test Results</div>
-                  {executedRuns.map((run, idx) => (
-                    <div
-                      key={idx}
-                      className="rounded-md border border-border-subtle bg-surface-0 p-3 space-y-2"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
-                        <span className="inline-flex items-center gap-1.5">
-                          <Terminal className="h-3.5 w-3.5 text-accent-cyan" />
-                          {run.command}
-                        </span>
-                        <span
-                          className={`rounded px-2 py-0.5 uppercase ${
-                            run.status === "passed"
-                              ? "bg-emerald-500/15 text-emerald-500"
-                              : "bg-rose-500/15 text-rose-500"
-                          }`}
-                        >
-                          {run.status} (exit {run.exit_code ?? "n/a"}, {run.duration_ms}ms)
-                        </span>
+                  {executedRuns.map((run, idx) => {
+                    const statusMeta = TEST_STATUS_META[run.status] ?? {
+                      label: String(run.status).toUpperCase(),
+                      classes: "bg-rose-500/15 text-rose-500",
+                    };
+                    return (
+                      <div
+                        key={idx}
+                        className="rounded-md border border-border-subtle bg-surface-0 p-3 space-y-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Terminal className="h-3.5 w-3.5 text-accent-cyan" />
+                            <span>{run.command}</span>
+                          </span>
+                          <span className={`rounded px-2 py-0.5 uppercase ${statusMeta.classes}`}>
+                            {statusMeta.label} (exit {run.exit_code ?? "n/a"}, {run.duration_ms}ms)
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-3 text-[10px] font-mono text-ink-muted">
+                          <span>Profile: {run.runner_profile}</span>
+                          {run.detected_project_type && (
+                            <span>Project: {run.detected_project_type}</span>
+                          )}
+                          {run.working_directory && (
+                            <span>Workdir: {run.working_directory}</span>
+                          )}
+                        </div>
+                        {(run.stdout || run.stderr) && (
+                          <pre className="max-h-40 overflow-auto rounded bg-surface-1 p-2 text-[11px] font-mono text-ink-secondary">
+                            {run.stdout}
+                            {run.stderr ? `\n[stderr]\n${run.stderr}` : ""}
+                          </pre>
+                        )}
                       </div>
-                      {(run.stdout || run.stderr) && (
-                        <pre className="max-h-40 overflow-auto rounded bg-surface-1 p-2 text-[11px] font-mono text-ink-secondary">
-                          {run.stdout}
-                          {run.stderr ? `\n[stderr]\n${run.stderr}` : ""}
-                        </pre>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

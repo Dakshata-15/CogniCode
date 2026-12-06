@@ -2,7 +2,7 @@
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,7 +27,14 @@ from app.contribution.patch_generator import (
     generate_patch_for_contribution,
     validate_and_build_patch_bundle,
 )
-from app.contribution.test_runner import DisallowedTestCommandError, run_sandboxed_tests
+from app.contribution.test_runner import (
+    DisallowedTestCommandError,
+    IncompatibleTestProfileError,
+    check_profile_compatibility,
+    detect_snapshot_build_info,
+    preview_sandboxed_tests,
+    run_sandboxed_tests,
+)
 from app.database import get_db
 from app.ingestion.git_cloner import GitCloneError
 from app.mcp.client import (
@@ -53,6 +60,7 @@ from app.schemas.contribution import (
     ProposalResponse,
     RejectProposalRequest,
     RunTestsRequest,
+    TestExecutionPreviewResponse,
 )
 
 router = APIRouter(tags=["contributions", "mcp"])
@@ -374,6 +382,30 @@ async def reject_patch_endpoint(
     return await _build_detail_response(session, db)
 
 
+@router.get(
+    "/repositories/{repo_id}/tests/preview",
+    response_model=TestExecutionPreviewResponse,
+)
+async def preview_tests_endpoint(
+    repo_id: uuid.UUID,
+    runner_profile: str | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> TestExecutionPreviewResponse:
+    """Detect repository build system and preview the exact allowlisted test command before execution."""
+    repo = await _load_repo_or_404(repo_id, db)
+    try:
+        preview = await preview_sandboxed_tests(
+            repo=repo,
+            db=db,
+            runner_profile=runner_profile,
+        )
+    except (DisallowedTestCommandError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+    return TestExecutionPreviewResponse.model_validate(preview)
+
+
 @router.post(
     "/repositories/{repo_id}/contributions/{contribution_id}/tests/run",
     response_model=ContributionDetailResponse,
@@ -388,6 +420,21 @@ async def run_tests_endpoint(
     repo = await _load_repo_or_404(repo_id, db)
     session = await _load_contribution_or_404(repo_id, contribution_id, db)
 
+    # Fast-fail if snapshot build files do not match the selected test profile
+    try:
+        detection = await detect_snapshot_build_info(repo, db)
+        compatible, incompat_reason = check_profile_compatibility(
+            payload.runner_profile, detection
+        )
+        if not compatible:
+            raise IncompatibleTestProfileError(
+                incompat_reason or f"Incompatible test profile '{payload.runner_profile}'."
+            )
+    except (DisallowedTestCommandError, IncompatibleTestProfileError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+
     patch_files = (
         (session.patch_json or {}).get("files") if payload.apply_patch else None
     )
@@ -399,7 +446,7 @@ async def run_tests_endpoint(
             target_test_paths=payload.target_test_paths,
             settings=get_settings(),
         )
-    except (DisallowedTestCommandError, ValueError) as exc:
+    except (DisallowedTestCommandError, IncompatibleTestProfileError, ValueError) as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
         ) from exc

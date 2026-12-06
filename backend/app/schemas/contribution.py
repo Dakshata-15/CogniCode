@@ -51,6 +51,28 @@ class RunTestsRequest(BaseModel):
     apply_patch: bool = True
 
 
+class TestProfileOptionSchema(BaseModel):
+    profile: str
+    label: str
+    supports_paths: bool
+    compatible: bool
+    reason: str | None = None
+    planned_command: str
+
+
+class TestExecutionPreviewResponse(BaseModel):
+    repository_id: str
+    detected_project_type: str
+    detected_systems: list[str] = Field(default_factory=list)
+    recommended_profile: str
+    selected_profile: str
+    compatible: bool
+    incompatibility_reason: str | None = None
+    planned_command: str
+    working_directory: str
+    available_profiles: list[TestProfileOptionSchema] = Field(default_factory=list)
+
+
 class CreateProposalsRequest(BaseModel):
     actions: list[ProposalActionType] = Field(
         default_factory=lambda: [
