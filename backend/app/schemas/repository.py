@@ -40,6 +40,8 @@ class RepositoryResponse(BaseModel):
     description: str | None = None
     is_private: bool
     active_version_id: uuid.UUID | None = None
+    remote_head_sha: str | None = None
+    remote_checked_at: datetime | None = None
     latest_version: RepositoryVersionResponse | None = None
     created_at: datetime
     updated_at: datetime

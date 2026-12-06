@@ -5,6 +5,7 @@ import type {
   BenchmarkResult,
   BenchmarkRunSummaryResponse,
   ChatMessage,
+  CommitCompareResponse,
   Conversation,
   ExplorerSearchResponse,
   FileContentResponse,
@@ -15,6 +16,7 @@ import type {
   NodeDetailResponse,
   PublicSettings,
   Repository,
+  RepositoryActivityResponse,
   RepositoryComponentsResponse,
   RepositoryListResponse,
   RepositoryTreeResponse,
@@ -22,6 +24,10 @@ import type {
   RetrievalMode,
   RetrievalSearchResponse,
   SearchEngineMode,
+  SyncEvent,
+  SyncStatusResponse,
+  SyncTriggerResponse,
+  UpdateCheckResponse,
 } from "../types/api";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/api/v1";
@@ -212,5 +218,29 @@ export const apiClient = {
     return request<ImpactPathsResponse>(
       `/repositories/${repoId}/impact-analysis/paths?${qs.toString()}`
     );
+  },
+  getRepositoryActivity: (repoId: string, limit = 25) =>
+    request<RepositoryActivityResponse>(`/repositories/${repoId}/activity?limit=${limit}`),
+  checkRepositoryUpdates: (repoId: string) =>
+    request<UpdateCheckResponse>(`/repositories/${repoId}/sync/check`, {
+      method: "POST",
+    }),
+  triggerRepositorySync: (repoId: string, force = false) =>
+    request<SyncTriggerResponse>(`/repositories/${repoId}/sync`, {
+      method: "POST",
+      body: JSON.stringify({ force }),
+    }),
+  getSyncStatus: (repoId: string) =>
+    request<SyncStatusResponse>(`/repositories/${repoId}/sync/status`),
+  listSyncHistory: (repoId: string, limit = 50) =>
+    request<SyncEvent[]>(`/repositories/${repoId}/sync/history?limit=${limit}`),
+  getSyncEventDetail: (repoId: string, syncEventId: string) =>
+    request<SyncEvent>(`/repositories/${repoId}/sync/events/${syncEventId}`),
+  compareRepositoryCommits: (repoId: string, base?: string, head?: string) => {
+    const qs = new URLSearchParams();
+    if (base) qs.set("base", base);
+    if (head) qs.set("head", head);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<CommitCompareResponse>(`/repositories/${repoId}/commits/compare${suffix}`);
   },
 };

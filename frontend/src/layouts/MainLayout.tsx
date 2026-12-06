@@ -33,7 +33,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/chat", label: "AI Code Chat", icon: MessageSquareCode },
   { to: "/architecture", label: "Architecture Explorer", icon: Network },
   { to: "/impact", label: "Impact Analysis", icon: Zap },
-  { to: "/activity", label: "Repository Activity", icon: Activity, phase: "P6" },
+  { to: "/activity", label: "Repository Activity", icon: Activity },
   { to: "/contributions", label: "Contribution Assistant", icon: GitPullRequest, phase: "P7" },
   { to: "/benchmarks", label: "Benchmark & Evaluation", icon: BarChart3 },
   { to: "/settings", label: "Settings", icon: Settings },
@@ -104,7 +104,7 @@ export function MainLayout() {
         </nav>
 
         <div className="border-t border-border-subtle p-4 text-xs text-ink-muted space-y-1">
-          <div className="font-medium text-ink-secondary">Phase 5 · Architecture & Impact</div>
+          <div className="font-medium text-ink-secondary">Phase 6 · Update Tracking & Sync</div>
           <div>Understand Code. Connect Logic.</div>
         </div>
       </aside>

@@ -8,19 +8,22 @@ import uuid
 
 from sqlalchemy import delete, select
 
-from app.chunking.ast_chunker import build_ast_chunks
 from app.config import Settings, get_settings
 from app.database.session import AsyncSessionLocal
 from app.embeddings.openai_embedder import (
     EmbeddingConfigError,
     EmbeddingGenerationError,
-    compute_chunk_content_hash,
     generate_embeddings_for_version,
 )
 from app.ingestion.file_discovery import discover_repository_files
 from app.ingestion.git_cloner import GitCloneError, temporary_git_clone
 from app.ingestion.github_client import GitHubMetadataError, fetch_repository_metadata
-from app.models.enums import SymbolType, VersionStatus
+from app.ingestion.index_persistence import (
+    persist_chunks_for_files,
+    persist_parsed_dependencies,
+    persist_parsed_symbols,
+)
+from app.models.enums import VersionStatus
 from app.models.repository import (
     CodeChunk,
     Dependency,
@@ -29,7 +32,7 @@ from app.models.repository import (
     RepositoryVersion,
     Symbol,
 )
-from app.parsing.registry import parse_source_file, resolve_dependency_target
+from app.parsing.registry import parse_source_file
 from app.retrieval.bm25_retriever import invalidate_bm25_cache
 
 logger = logging.getLogger(__name__)
@@ -193,137 +196,34 @@ async def run_ingestion_job(
                 # Insert symbols (top-level first, then nested children with parent_symbol_id)
                 symbol_id_by_qname: dict[str, tuple[uuid.UUID, uuid.UUID]] = {}
                 symbol_id_by_short_name: dict[str, list[tuple[uuid.UUID, uuid.UUID]]] = {}
-                pending_children = []
-
-                for parsed in parse_results:
-                    fid = file_id_by_path[parsed.file_path]
-                    for sym in parsed.symbols:
-                        if sym.parent_qualified_name is None:
-                            sym_row = Symbol(
-                                version_id=version.id,
-                                file_id=fid,
-                                name=sym.name,
-                                qualified_name=sym.qualified_name,
-                                symbol_type=sym.symbol_type,
-                                annotations=sym.annotations,
-                                signature=sym.signature,
-                                start_line=sym.start_line,
-                                end_line=sym.end_line,
-                                parent_symbol_id=None,
-                            )
-                            db.add(sym_row)
-                            await db.flush()
-                            symbol_id_by_qname[sym.qualified_name] = (fid, sym_row.id)
-                            if sym.symbol_type in {
-                                SymbolType.CLASS,
-                                SymbolType.INTERFACE,
-                                SymbolType.CONTROLLER,
-                                SymbolType.SERVICE,
-                                SymbolType.REPOSITORY,
-                                SymbolType.ENTITY,
-                            }:
-                                symbol_id_by_short_name.setdefault(sym.name, []).append(
-                                    (fid, sym_row.id)
-                                )
-                        else:
-                            pending_children.append((fid, sym))
-
-                for fid, sym in pending_children:
-                    parent_entry = symbol_id_by_qname.get(sym.parent_qualified_name or "")
-                    parent_id = parent_entry[1] if parent_entry else None
-                    sym_row = Symbol(
-                        version_id=version.id,
-                        file_id=fid,
-                        name=sym.name,
-                        qualified_name=sym.qualified_name,
-                        symbol_type=sym.symbol_type,
-                        annotations=sym.annotations,
-                        signature=sym.signature,
-                        start_line=sym.start_line,
-                        end_line=sym.end_line,
-                        parent_symbol_id=parent_id,
-                    )
-                    db.add(sym_row)
-                    await db.flush()
-                    symbol_id_by_qname[sym.qualified_name] = (fid, sym_row.id)
-                    if sym.symbol_type in {
-                        SymbolType.CLASS,
-                        SymbolType.INTERFACE,
-                        SymbolType.CONTROLLER,
-                        SymbolType.SERVICE,
-                        SymbolType.REPOSITORY,
-                        SymbolType.ENTITY,
-                    }:
-                        symbol_id_by_short_name.setdefault(sym.name, []).append((fid, sym_row.id))
+                await persist_parsed_symbols(
+                    db=db,
+                    version_id=version.id,
+                    parse_results=parse_results,
+                    file_id_by_path=file_id_by_path,
+                    symbol_id_by_qname=symbol_id_by_qname,
+                    symbol_id_by_short_name=symbol_id_by_short_name,
+                )
 
                 # Insert dependencies with resolved internal targets
-                dep_count = 0
-                for parsed in parse_results:
-                    src_fid = file_id_by_path[parsed.file_path]
-                    for dep in parsed.dependencies:
-                        src_sym_entry = (
-                            symbol_id_by_qname.get(dep.source_symbol_qualified_name)
-                            if dep.source_symbol_qualified_name
-                            else None
-                        )
-                        target_fid, target_sid = resolve_dependency_target(
-                            source_file_path=parsed.file_path,
-                            dep=dep,
-                            file_id_by_path=file_id_by_path,
-                            symbol_id_by_qname=symbol_id_by_qname,
-                            symbol_id_by_short_name=symbol_id_by_short_name,
-                            source_package=parsed.package_name,
-                            source_imports=parsed.imports,
-                        )
-                        if target_fid == src_fid:
-                            continue
-                        db.add(
-                            Dependency(
-                                version_id=version.id,
-                                source_file_id=src_fid,
-                                source_symbol_id=src_sym_entry[1] if src_sym_entry else None,
-                                target_file_id=target_fid,
-                                target_symbol_id=target_sid,
-                                target_name=dep.target_name,
-                                dependency_type=dep.dependency_type,
-                                confidence=dep.confidence,
-                                evidence_line=dep.evidence_line,
-                            )
-                        )
-                        dep_count += 1
+                dep_count = persist_parsed_dependencies(
+                    db=db,
+                    version_id=version.id,
+                    parse_results=parse_results,
+                    file_id_by_path=file_id_by_path,
+                    symbol_id_by_qname=symbol_id_by_qname,
+                    symbol_id_by_short_name=symbol_id_by_short_name,
+                )
 
                 # Build and insert AST-aware code chunks
-                chunk_count = 0
-                for disc_file, parsed in zip(discovery.files, parse_results):
-                    fid = file_id_by_path[disc_file.relative_path]
-                    candidates = build_ast_chunks(disc_file, parsed)
-                    for ch in candidates:
-                        sym_entry = (
-                            symbol_id_by_qname.get(ch.symbol_qualified_name)
-                            if ch.symbol_qualified_name
-                            else None
-                        )
-                        db.add(
-                            CodeChunk(
-                                version_id=version.id,
-                                file_id=fid,
-                                symbol_id=sym_entry[1] if sym_entry else None,
-                                chunk_index=ch.chunk_index,
-                                language=ch.language,
-                                file_path=ch.file_path,
-                                symbol_name=ch.symbol_name,
-                                chunk_type=ch.chunk_type,
-                                start_line=ch.start_line,
-                                end_line=ch.end_line,
-                                content=ch.content,
-                                content_hash=compute_chunk_content_hash(
-                                    ch.file_path, ch.symbol_name, ch.content
-                                ),
-                                token_count=ch.token_count,
-                                metadata_json=ch.metadata_json,
-                            )
-                        )
-                        chunk_count += 1
+                created_chunks = persist_chunks_for_files(
+                    db=db,
+                    version_id=version.id,
+                    files_and_parsed=list(zip(discovery.files, parse_results)),
+                    file_id_by_path=file_id_by_path,
+                    symbol_id_by_qname=symbol_id_by_qname,
+                )
+                chunk_count = len(created_chunks)
 
                 await db.commit()
                 invalidate_bm25_cache(version.id)

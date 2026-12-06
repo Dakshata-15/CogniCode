@@ -49,6 +49,8 @@ class Repository(Base):
         ForeignKey("repository_versions.id", ondelete="SET NULL", use_alter=True, name="fk_repo_active_version"),
         nullable=True,
     )
+    remote_head_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    remote_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

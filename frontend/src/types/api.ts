@@ -91,6 +91,8 @@ export interface Repository {
   description: string | null;
   is_private: boolean;
   active_version_id: string | null;
+  remote_head_sha?: string | null;
+  remote_checked_at?: string | null;
   latest_version: RepositoryVersion | null;
   created_at: string;
   updated_at: string;
@@ -462,4 +464,107 @@ export interface RepositoryComponentsResponse {
   version_id: string;
   commit_sha: string;
   components: ComponentOption[];
+}
+
+export type SyncTriggerType = "WEBHOOK" | "MANUAL";
+export type SyncStatus = "PENDING" | "IN_PROGRESS" | "COMPLETED" | "FAILED";
+
+export interface RenamedFile {
+  old_path: string;
+  new_path: string;
+}
+
+export interface CommitInfo {
+  sha: string;
+  message: string | null;
+  author: string | null;
+  committed_at: string | null;
+  html_url: string | null;
+}
+
+export interface SyncEvent {
+  id: string;
+  repository_id: string;
+  version_id: string | null;
+  trigger_type: SyncTriggerType;
+  delivery_id: string | null;
+  from_commit_sha: string | null;
+  to_commit_sha: string | null;
+  commit_message: string | null;
+  commit_author: string | null;
+  added_files: string[];
+  modified_files: string[];
+  deleted_files: string[];
+  renamed_files: RenamedFile[];
+  change_summary: string | null;
+  status: SyncStatus;
+  progress_pct: number;
+  error_message: string | null;
+  stats_json: Record<string, unknown>;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface UpdateCheckResponse {
+  repository_id: string;
+  branch: string;
+  indexed_commit_sha: string | null;
+  remote_commit_sha: string;
+  has_updates: boolean;
+  checked_at: string;
+  remote_commit: CommitInfo;
+  added_files: string[];
+  modified_files: string[];
+  deleted_files: string[];
+  renamed_files: RenamedFile[];
+  commits: CommitInfo[];
+  total_commits_ahead: number;
+  compare_note: string | null;
+}
+
+export interface SyncTriggerResponse {
+  status: "queued" | "in_progress" | "up_to_date";
+  message: string;
+  sync_event: SyncEvent | null;
+  indexed_commit_sha: string | null;
+  remote_commit_sha: string | null;
+}
+
+export interface SyncStatusResponse {
+  repository_id: string;
+  is_syncing: boolean;
+  active_version_id: string | null;
+  indexed_commit_sha: string | null;
+  remote_head_sha: string | null;
+  remote_checked_at: string | null;
+  latest_sync_event: SyncEvent | null;
+  latest_version: RepositoryVersion | null;
+}
+
+export interface CommitCompareResponse {
+  repository_id: string;
+  base_sha: string;
+  head_sha: string;
+  status: string;
+  ahead_by: number;
+  behind_by: number;
+  total_commits: number;
+  added_files: string[];
+  modified_files: string[];
+  deleted_files: string[];
+  renamed_files: RenamedFile[];
+  commits: CommitInfo[];
+}
+
+export interface RepositoryActivityResponse {
+  repository: Repository;
+  indexed_commit_sha: string | null;
+  remote_head_sha: string | null;
+  remote_checked_at: string | null;
+  has_pending_update: boolean;
+  last_successful_sync_at: string | null;
+  current_sync: SyncEvent | null;
+  latest_sync_event: SyncEvent | null;
+  sync_history: SyncEvent[];
+  versions: RepositoryVersion[];
 }

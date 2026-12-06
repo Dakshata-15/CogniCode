@@ -37,6 +37,8 @@ def _to_repository_response(repo: Repository) -> RepositoryResponse:
         description=repo.description,
         is_private=repo.is_private,
         active_version_id=repo.active_version_id,
+        remote_head_sha=repo.remote_head_sha,
+        remote_checked_at=repo.remote_checked_at,
         latest_version=(
             RepositoryVersionResponse.model_validate(latest_version)
             if latest_version is not None

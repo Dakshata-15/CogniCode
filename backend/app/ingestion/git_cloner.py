@@ -25,6 +25,8 @@ class ClonedRepository:
     commit_sha: str
     branch: str
     size_bytes: int
+    commit_message: str | None = None
+    commit_author: str | None = None
 
 
 def _run_git_sync(args: list[str], cwd: Path | None, timeout_seconds: int) -> subprocess.CompletedProcess[str]:
@@ -121,6 +123,17 @@ def _clone_repo_sync(
             branch or "main"
         )
 
+        meta_proc = _run_git_sync(
+            ["log", "-1", "--format=%s%x1f%an"], cwd=target_dir, timeout_seconds=15
+        )
+        commit_message: str | None = None
+        commit_author: str | None = None
+        if meta_proc.returncode == 0 and meta_proc.stdout.strip():
+            parts = meta_proc.stdout.strip().split("\x1f", 1)
+            commit_message = parts[0][:300] if parts[0] else None
+            if len(parts) > 1 and parts[1]:
+                commit_author = parts[1][:255]
+
         size_bytes = _directory_size_excluding_git(target_dir)
         max_bytes = max_repo_size_mb * 1024 * 1024
         if size_bytes > max_bytes:
@@ -133,6 +146,8 @@ def _clone_repo_sync(
             commit_sha=commit_sha,
             branch=resolved_branch,
             size_bytes=size_bytes,
+            commit_message=commit_message,
+            commit_author=commit_author,
         )
     except subprocess.TimeoutExpired as exc:
         shutil.rmtree(temp_dir, ignore_errors=True)

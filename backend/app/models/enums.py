@@ -61,6 +61,7 @@ class SyncTriggerType(StrEnum):
 
 class SyncStatus(StrEnum):
     PENDING = "PENDING"
+    IN_PROGRESS = "IN_PROGRESS"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
 

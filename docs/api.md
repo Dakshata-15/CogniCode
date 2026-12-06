@@ -42,3 +42,13 @@ Base prefix: `/api/v1`
 - `GET /api/v1/repositories/{repo_id}/components` — Lists indexed components & symbols for target selection in Impact Analysis.
 - `POST /api/v1/repositories/{repo_id}/impact-analysis` — Runs cycle-safe BFS reverse-dependency analysis returning direct dependents, potential indirect downstream impacts, related tests (`TEST_VERIFIED` vs `TEST_INFERRED`), outgoing dependencies, summary stats, and static-analysis limitations.
 - `GET /api/v1/repositories/{repo_id}/impact-analysis/paths?target_id=...&affected_id=...` — Returns bounded simple dependency paths between an affected node and target node.
+
+## Repository Update Tracking, Sync & Webhooks (Phase 6)
+- `GET /api/v1/repositories/{repo_id}/activity` — Returns latest remote/indexed commit SHAs, sync status/progress, synchronization history, and snapshot version timeline.
+- `POST /api/v1/repositories/{repo_id}/sync/check` — Queries GitHub REST API for newer commits on the default branch and previews changed files (`added`, `modified`, `deleted`, `renamed`).
+- `POST /api/v1/repositories/{repo_id}/sync` — Checks upstream HEAD and queues background incremental synchronization (`202 Accepted` when queued, `200 OK` when already up to date).
+- `GET /api/v1/repositories/{repo_id}/sync/status` — Polls active synchronization progress and latest snapshot state.
+- `GET /api/v1/repositories/{repo_id}/sync/history` — Lists `RepositorySyncEvent` history for the repository.
+- `GET /api/v1/repositories/{repo_id}/sync/events/{sync_event_id}` — Returns file-level diffs and reuse statistics for a specific sync run.
+- `GET /api/v1/repositories/{repo_id}/commits/compare?base=...&head=...` — Compares two commits via GitHub REST API.
+- `POST /api/v1/webhooks/github` — Receives GitHub `push` webhooks secured with `X-Hub-Signature-256` HMAC SHA-256 verification and `X-GitHub-Delivery` deduplication, queuing background incremental sync.
